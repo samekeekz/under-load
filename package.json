@@ -11,6 +11,7 @@
     "check:lessons": "node tools/check-lessons.mjs",
     "check:ui": "node tools/check-ui.mjs",
     "check:breaks": "node tools/check-breaks.mjs",
+    "check:labs": "node tools/check-labs.mjs",
     "check:links": "node --use-system-ca tools/check-links.mjs",
     "runner": "sh tools/build-runner.sh",
     "deploy": "sh tools/deploy.sh"
