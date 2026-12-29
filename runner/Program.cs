@@ -35,9 +35,14 @@ public static partial class Runner
         public static class T
         {
             public static void Check(string name, bool ok, string? detail = null) =>
-                ((Action<string>)AppContext.GetData("under-load.check")!)($"{(ok ? "ok" : "no")}\u0002{name}\u0002{detail}\u0001");
-            public static void Equal<V>(string name, V expected, V actual) =>
-                Check(name, EqualityComparer<V>.Default.Equals(expected, actual), $"ожидалось {expected}, получилось {actual}");
+                ((Action<string>)AppContext.GetData("under-load.check")!)($"{(ok ? "ok" : "no")}\u0002{name}\u0002{(detail?.Length > 400 ? detail[..400] + "…" : detail)}\u0001");
+            public static void Equal<V>(string name, V expected, V actual)
+            {
+                string want = $"{expected}", got = $"{actual}"; int same = 0;
+                if (want.Length > 160 || got.Length > 160) while (same < want.Length && same < got.Length && want[same] == got[same]) same++;
+                string Near(string s) { int from = Math.Clamp(same - 40, 0, Math.Max(0, s.Length - 1)); return s.Length <= 160 && from == 0 ? s : (from > 0 ? "…" : "") + s.Substring(from, Math.Min(120, s.Length - from)) + (from + 120 < s.Length ? "…" : ""); } // длинное показываем возле первого отличия
+                Check(name, EqualityComparer<V>.Default.Equals(expected, actual), $"ожидалось {Near(want)}, получилось {Near(got)}");
+            }
         }
         """, Parse, "prelude.cs");
 
@@ -63,7 +68,7 @@ public static partial class Runner
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Crash(e.ExceptionObject is Exception x ? $"{x.GetType().Name}: {x.Message}" : "неизвестная ошибка");
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Crash("программа сама завершила процесс через Environment.Exit");
-        AppContext.SetData("under-load.check", (Action<string>)(line => { if (Turn.Value == turn) Put(2, ChecksAt, ChecksLimit, line); }));
+        AppContext.SetData("under-load.check", (Action<string>)(line => { if (Turn.Value == turn && !Put(2, ChecksAt, ChecksLimit - 200, line)) Put(2, ChecksAt, ChecksLimit, "\u0001no\u0002Проверки поместились\u0002их результатов слишком много, часть не показана\u0001"); })); // потерянная проверка не должна стать решённым заданием
         return Task.FromResult(Marshal.UnsafeAddrOfPinnedArrayElement(Screen, 0).ToInt32());
     }
     static void Phase(int value) => Volatile.Write(ref Screen[0], (ushort)value); // 1 компилирует, 2 выполняет, 3 упало
@@ -73,7 +78,7 @@ public static partial class Runner
     {
         lock (Pen)
         {
-            int length = Screen[counter], room = Math.Min(text.Length, limit - length);
+            int length = Screen[counter], room = Math.Clamp(limit - length, 0, text.Length);
             text[..room].CopyTo(MemoryMarshal.Cast<ushort, char>(Screen.AsSpan(at + length, room)));
             Volatile.Write(ref Screen[counter], (ushort)(length + room));
             return room == text.Length;

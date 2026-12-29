@@ -9,6 +9,9 @@ const list = {
     await press(p, 'Проверить'); await p.locator('.checks .no').first().waitFor({ timeout: 30000 }); must(!(await p.getByText('Решено.', { exact: true }).count()), 'сломанное решение засчитано');
     await p.getByText('Программа напечатала больше').waitFor();
   },
+  'Длинное сообщение проверки не прячет следующие': async () => {
+    const p = await open('#/lesson/metrics/squeeze'); await p.getByRole('region', { name: 'Задание с кодом' }).getByRole('button', { name: 'Проверить' }).click(); await p.locator('.checks .no', { hasText: '740 байт' }).waitFor({ timeout: 30000 }); must(!(await p.getByText('Решено.', { exact: true }).count()), 'сломанное решение засчитано');
+  },
   'Десятки тысяч потоков подряд не вешают страницу': async () => {
     const p = await open('#/lesson/race/lost'); await write(p, 'for (int r = 0; r < 2500; r++) { var t = Enumerable.Range(0, 4).Select(_ => new Thread(() => { })).ToArray(); foreach (var x in t) x.Start(); foreach (var x in t) x.Join(); }\nConsole.WriteLine("готово");');
     for (let k = 0; k < 6; k++) { await press(p, 'Запустить'); await p.waitForTimeout(150); await p.locator('.console', { hasText: 'готово' }).waitFor({ timeout: 25000 }); }
