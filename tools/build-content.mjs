@@ -32,7 +32,7 @@ const pre = (code, lang) => `<pre class="code"><code>${codeLines(code, lang).joi
 const terms = {};
 const used = new Set();
 function inline(s, where) {
-  return s.split(/(`[^`]+`|\[\[[^\]]+\]\]|\[[^\]]+\]\(https:\/\/[^)\s]+\)|\*\*(?:[^*]|\*(?!\*))+\*\*)/).map((t) => {
+  return s.split(/(`[^`]+`|\[\[[^\]]+\]\]|\[[^\]]+\]\((?:https:\/\/[^)\s]+|#\/(?:lesson|lab)\/[\w-]+)\)|\*\*(?:[^*]|\*(?!\*))+\*\*)/).map((t) => {
     if (/^`.+`$/.test(t)) return `<code>${esc(t.slice(1, -1))}</code>`;
     let m = t.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/);
     if (m) {
@@ -42,6 +42,7 @@ function inline(s, where) {
       return `<button type="button" class="term" data-term="${id}">${esc(m[2] ?? m[1])}</button>`;
     }
     m = t.match(/^\[([^\]]+)\]\((.+)\)$/);
+    if (m?.[2].startsWith('#')) { const [, kind, id] = m[2].slice(1).split('/'); if (!(kind === 'lab' ? labs.some((l) => l.id === id) : course.some((t) => t.chapters.some((c) => c.id === id)))) throw new Error(`${where}: ссылка в никуда ${m[2]}`); return `<a href="${m[2]}">${esc(m[1])}</a>`; }
     if (m) return `<a href="${esc(m[2])}" target="_blank" rel="noopener">${esc(m[1])}</a>`;
     if (/^\*\*.+\*\*$/s.test(t)) return `<strong>${inline(t.slice(2, -2), where)}</strong>`;
     if (/`|\*\*|\[\[/.test(t)) throw new Error(`${where}: непарная разметка: ${t.slice(0, 80)}`);
