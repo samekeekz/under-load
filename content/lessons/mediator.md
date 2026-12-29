@@ -98,9 +98,32 @@ T.Equal("проверка остановила запрос", "отказ", (str
 T.Equal("дальше неё ничего не выполнилось", "журнал", string.Join(" > ", trail));
 string? error = null; try { await mediator.Send("неизвестно"); } catch (InvalidOperationException e) { error = e.Message; } catch (KeyNotFoundException) { }
 T.Check("понятная ошибка, если обработчика нет", error is not null, "KeyNotFoundException ничего не объяснит дежурному");
+var busy = new Mediator([new Slow(), new Slow(), new Slow()]);
+busy.Register<Buy>(async b => { await Task.Delay(2); return $"место {b.Seat}"; });
+string many; try { many = string.Join(", ", await Task.WhenAll(Enumerable.Range(1, 5).Select(i => busy.Send(new Buy(i)))).WaitAsync(TimeSpan.FromSeconds(2))); } catch (Exception e) { many = e.GetType().Name; }
+T.Equal("пять запросов сразу не мешают друг другу", "место 1, место 2, место 3, место 4, место 5", many);
+T.Equal("и каждый прошёл все три шага", 15, Slow.Runs);
 record Buy(int Seat);
 class Step(string name, List<string> trail) : IStep { public Task<object> Run(object r, Next next) { trail.Add(name); return next(); } }
+class Slow : IStep { public static int Runs; public async Task<object> Run(object r, Next next) { Interlocked.Increment(ref Runs); await Task.Delay(2); return await next(); } }
 class Stop : IStep { public Task<object> Run(object r, Next next) => Task.FromResult<object>("отказ"); }
+--- bad
+public delegate Task<object> Next();
+public interface IStep { Task<object> Run(object request, Next next); }
+public class Mediator(IEnumerable<IStep> steps)
+{
+    readonly Dictionary<Type, Func<object, Task<object>>> handlers = [];
+    readonly IStep[] list = steps.ToArray();
+    int at;   // общий на все запросы
+    public void Register<TRequest>(Func<TRequest, Task<object>> handler) => handlers[typeof(TRequest)] = r => handler((TRequest)r);
+    public Task<object> Send(object request)
+    {
+        if (!handlers.TryGetValue(request.GetType(), out var handler)) throw new InvalidOperationException("нет обработчика");
+        at = 0;
+        Task<object> Go() => at < list.Length ? list[at++].Run(request, Go) : handler(request);
+        return Go();
+    }
+}
 --- hint
 Начни с `Next chain = () => handler(request);` и оборачивай шагами с конца: `steps.Reverse()`.
 --- hint

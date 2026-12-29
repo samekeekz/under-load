@@ -69,10 +69,11 @@ public class OrdersTests : IAsyncLifetime
         await Exactly(orders: 1, charges: 1, seatsLeft: 98);
     }
 
-    [Fact(DisplayName = "2. Без ключа: 400 и ни одного списания")]
+    [Fact(DisplayName = "2. Без ключа или с нелепым числом мест: 400 и ни одного списания")]
     public async Task NoKey()
     {
         Problem(await Buy(0, null), HttpStatusCode.BadRequest);
+        foreach (var seats in new[] { 0, -5 }) Problem(await Buy(0, "k" + seats, seats: seats), HttpStatusCode.BadRequest);
         await Exactly(orders: 0, charges: 0, seatsLeft: 100);
     }
 
@@ -101,13 +102,15 @@ public class OrdersTests : IAsyncLifetime
     {
         await Buy(0, "k1", seats: 2);
         Problem(await Buy(1, "k1", seats: 3), HttpStatusCode.UnprocessableEntity);
+        Problem(await Buy(1, "k1", concert: 3, seats: 2), HttpStatusCode.UnprocessableEntity);
         await Exactly(orders: 1, charges: 1, seatsLeft: 98);
     }
 
     [Fact(DisplayName = "6. Мест нет: 409, деньги не тронуты")]
     public async Task SoldOut()
     {
-        Problem(await Buy(0, "k1", concert: 2), HttpStatusCode.Conflict);
+        // повтор обязан получить тот же отказ: если от первой попытки остался заказ, второй раз его оплатят
+        for (int i = 0; i < 2; i++) Problem(await Buy(i, "k1", concert: 2), HttpStatusCode.Conflict);
         await Exactly(orders: 0, charges: 0, seatsLeft: 0, concert: 2);
     }
 
@@ -120,6 +123,8 @@ public class OrdersTests : IAsyncLifetime
             var lost = await Buy(i, "k1");
             Problem(lost, HttpStatusCode.ServiceUnavailable);
             Assert.True(lost.Http.Headers.RetryAfter is not null, "нет Retry-After: клиент не знает, что можно повторить");
+            var left = await One<int>("select seats from concerts where id = 1");
+            Assert.True(left == 98, $"банк мог списать деньги, а места не заняты: осталось {left} (нужно 98)");
         }
         Assert.Equal(HttpStatusCode.Created, (await Buy(0, "k1")).Status);
         await Exactly(orders: 1, charges: 1, seatsLeft: 98);

@@ -17,7 +17,7 @@ export const CASES: Record<string, Case> = {
     spans: [{ id: 'api', service: 'catalog', name: 'GET /concerts', from: 0, ms: 480 }, { id: 'list', parent: 'api', service: 'catalog', name: 'собрать список', from: 20, ms: 440 }, { id: 'head', parent: 'list', service: 'postgres', name: 'select … from concerts', from: 30, ms: 24 }, ...n1],
   },
   gap: {
-    title: 'Письмо о покупке через 3 секунды', ask: 'Ни одна операция не длится дольше 150 мс. Где время?', guilty: 'wait', why: 'Сообщение пролежало в очереди 2,6 секунды: обработчиков меньше, чем нужно, или они заняты. Ускорять отправку письма бесполезно.',
+    title: 'Письмо о покупке через 3 секунды', ask: 'Каждая операция с кодом короче четверти секунды. Где время?', guilty: 'wait', why: 'Сообщение пролежало в очереди 2,6 секунды: обработчиков меньше, чем нужно, или они заняты. Ускорять отправку письма бесполезно.',
     spans: [{ id: 'all', service: 'orders', name: 'POST /orders и всё, что после', from: 0, ms: 3000 }, { id: 'save', parent: 'all', service: 'orders', name: 'сохранить заказ', from: 5, ms: 90 }, { id: 'send', parent: 'all', service: 'kafka', name: 'отправить событие', from: 96, ms: 12 }, { id: 'wait', parent: 'all', service: 'kafka', name: 'сообщение ждёт в очереди', from: 108, ms: 2640 }, { id: 'mail', parent: 'all', service: 'mailer', name: 'обработать событие', from: 2750, ms: 240 }, { id: 'smtp', parent: 'mail', service: 'mailer', name: 'отправить письмо', from: 2830, ms: 150 }],
   },
   timeout: {

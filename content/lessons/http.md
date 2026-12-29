@@ -95,6 +95,28 @@ try { await flaky.PayAsync("k", 1); } catch (TimeoutException) { }
 string after = "ошибка осталась навсегда";
 try { after = await flaky.PayAsync("k", 1); } catch (TimeoutException) { }
 T.Equal("после сбоя можно повторить", "чек", after);
+int doubled = 0;
+for (int round = 0; round < 40 && after == "чек"; round++)
+{
+    int asked = 0, money = 0;
+    var race = new Checkout(async _ => { int n = Interlocked.Increment(ref asked); await Task.Delay(1); if (n == 1) throw new TimeoutException(); Interlocked.Increment(ref money); await Task.Delay(3); return "чек"; });
+    await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () => { while (true) try { await race.PayAsync("k", 1); return; } catch (TimeoutException) { } })));
+    if (money != 1) doubled++;
+}
+T.Check("после сбоя восемь повторов разом, списание одно", doubled == 0, $"в {doubled} случаях из 40 деньги списали дважды");
+--- bad
+public class Checkout(Func<int, Task<string>> charge)
+{
+    record Attempt(int Amount, Lazy<Task<string>> Work);
+    readonly ConcurrentDictionary<string, Attempt> attempts = new();
+    public async Task<string> PayAsync(string key, int amount)
+    {
+        var attempt = attempts.GetOrAdd(key, _ => new(amount, new(() => charge(amount))));
+        if (attempt.Amount != amount) throw new InvalidOperationException("Ключ уже использован с другой суммой");
+        try { return await attempt.Work.Value; }
+        catch { attempts.TryRemove(key, out _); throw; }   // уберёт и чужую, уже новую попытку
+    }
+}
 --- bad
 public class Checkout(Func<int, Task<string>> charge)
 {
@@ -181,7 +203,7 @@ on conflict (key) do nothing;     -- 0 строк: кто-то уже начал
 > 403 подтвердит, что заказ существует, и по номерам можно узнать число продаж. Для чужого делай вид, что его нет.
 :::
 
-Тело ошибки тоже стандартное, RFC 9457. ASP.NET Core собирает его сам после `AddProblemDetails()`:
+Тело ошибки тоже стандартное, RFC 9457. ASP.NET Core соберёт его сам, если подключить все три части: `AddProblemDetails()`, `UseExceptionHandler()` для исключений и `UseStatusCodePages()` для пустых 404 и 409. С одной первой строкой тело останется пустым.
 
 ```json
 {
@@ -189,7 +211,7 @@ on conflict (key) do nothing;     -- 0 строк: кто-то уже начал
   "title": "Место занято",
   "status": 409,
   "detail": "Мест нет",
-  "traceId": "0HNR5NVBK7AG8:00000001"
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"
 }
 ```
 

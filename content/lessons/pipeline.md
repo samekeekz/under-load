@@ -8,6 +8,8 @@ min: 45
 Сейчас сломано всё. Нажимай на запросы, смотри, докуда они дошли, и переставляй.
 :::
 
+Две настройки здесь уже сделаны. Включён запрет по умолчанию (`FallbackPolicy`), поэтому без входа закрыто всё, что дошло до `UseAuthorization`. И ограничитель отвечает 429: сам он шлёт 503, нужный код ставят строкой `o.RejectionStatusCode = 429`.
+
 # chain | Матрёшка
 Каждый middleware это функция: получает запрос и ссылку `next` на следующего. Код до `next()` работает по дороге туда, код после `next()` по дороге обратно.
 
@@ -75,6 +77,33 @@ var again = new Context(); await run(again);
 T.Equal("второй запрос не помнит первого", "A B X b a", string.Join(' ', again.Log));
 var empty = new Context(); await Pipeline.Build([], c => { c.Status = 204; return Task.CompletedTask; })(empty);
 T.Equal("пустая цепочка", 204, empty.Status);
+Func<Context, Func<Task>, Task> Slow(string name) => async (c, next) => { c.Log.Add(name); await Task.Delay(10); await next(); c.Log.Add(name.ToLower()); };
+var slow = Pipeline.Build([Slow("A"), Slow("B")], async c => { await Task.Delay(10); c.Log.Add("X"); });
+Context one = new(), other = new(); await Task.WhenAll(slow(one), slow(other));
+T.Equal("обработчик думает, шаги его ждут", "A B X b a", string.Join(' ', one.Log));
+T.Equal("два запроса сразу не мешают друг другу", "A B X b a", string.Join(' ', other.Log));
+--- bad
+public class Context { public string Path = "/"; public int Status = 200; public List<string> Log = []; }
+public static class Pipeline
+{
+    public static Func<Context, Task> Build(List<Func<Context, Func<Task>, Task>> steps, Func<Context, Task> last)
+    {
+        var next = last;
+        foreach (var step in Enumerable.Reverse(steps)) { var after = next; next = context => step(context, () => { _ = after(context); return Task.CompletedTask; }); }
+        return next;
+    }
+}
+--- bad
+public class Context { public string Path = "/"; public int Status = 200; public List<string> Log = []; }
+public static class Pipeline
+{
+    public static Func<Context, Task> Build(List<Func<Context, Func<Task>, Task>> steps, Func<Context, Task> last)
+    {
+        int at = 0;   // один счётчик на все запросы
+        async Task Step(Context c) { if (at == steps.Count) { at = 0; await last(c); } else await steps[at++](c, () => Step(c)); }
+        return c => { at = 0; return Step(c); };
+    }
+}
 --- hint
 Собирай с конца: последний обработчик это `next` для последнего шага.
 --- hint

@@ -44,7 +44,7 @@ Cannot consume scoped service 'Repository' from singleton 'PriceCache'.
 # three | Три срока
 | Срок | Живёт | Подходит |
 |---|---|---|
-| `Singleton` | всё время работы | кэш, настройки, `HttpClient` через фабрику: всё, что потокобезопасно |
+| `Singleton` | всё время работы | кэш, настройки, `IHttpClientFactory`: всё, что потокобезопасно |
 | `Scoped` | один запрос | `DbContext`, текущий пользователь |
 | `Transient` | столько, сколько его держат | лёгкие объекты без состояния |
 
@@ -75,10 +75,10 @@ Cannot consume scoped service 'Repository' from singleton 'PriceCache'.
 --- start
 public class Outbox : IDisposable
 {
-    public static int Created, Closed;
-    public Outbox() => Interlocked.Increment(ref Created);
-    public Task SendAsync() => Task.CompletedTask;
-    public void Dispose() => Interlocked.Increment(ref Closed);
+    public static int Created, Closed, Sent, Most;   // Most: сколько было открыто разом
+    public Outbox() => Created++;
+    public Task SendAsync() { Sent++; Most = Math.Max(Most, Created - Closed); return Task.CompletedTask; }
+    public void Dispose() => Closed++;
 }
 
 public class Mailer(IServiceProvider services)
@@ -92,10 +92,10 @@ public class Mailer(IServiceProvider services)
 --- solution
 public class Outbox : IDisposable
 {
-    public static int Created, Closed;
-    public Outbox() => Interlocked.Increment(ref Created);
-    public Task SendAsync() => Task.CompletedTask;
-    public void Dispose() => Interlocked.Increment(ref Closed);
+    public static int Created, Closed, Sent, Most;   // Most: сколько было открыто разом
+    public Outbox() => Created++;
+    public Task SendAsync() { Sent++; Most = Math.Max(Most, Created - Closed); return Task.CompletedTask; }
+    public void Dispose() => Closed++;
 }
 
 public class Mailer(IServiceScopeFactory scopes)
@@ -111,14 +111,33 @@ public class Mailer(IServiceScopeFactory scopes)
 }
 --- tests
 var services = new ServiceCollection();
-services.AddScoped<Outbox>();
+int made = 0; services.AddScoped(_ => { made++; return new Outbox(); });
 services.AddSingleton<Mailer>();
 using var root = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 string? error = null;
 try { await root.GetRequiredService<Mailer>().RunAsync(5); } catch (Exception e) { error = e.Message; }
 T.Check("работает со строгой проверкой сроков", error is null, error);
-T.Equal("на каждый круг свой Outbox", 5, Outbox.Created);
+T.Equal("на каждый круг свой Outbox, и он из контейнера", 5, made);
+T.Equal("писем отправлено", 5, Outbox.Sent);
 T.Equal("каждый закрыт", 5, Outbox.Closed);
+T.Equal("открыт всегда один: круг кончился, Outbox закрыли", 1, Outbox.Most);
+--- bad
+public class Outbox : IDisposable
+{
+    public static int Created, Closed, Sent, Most;   // Most: сколько было открыто разом
+    public Outbox() => Created++;
+    public Task SendAsync() { Sent++; Most = Math.Max(Most, Created - Closed); return Task.CompletedTask; }
+    public void Dispose() => Closed++;
+}
+public class Mailer(IServiceScopeFactory scopes)
+{
+    public async Task RunAsync(int rounds)
+    {
+        var all = new List<IServiceScope>();
+        for (int i = 0; i < rounds; i++) { var scope = scopes.CreateScope(); all.Add(scope); await scope.ServiceProvider.GetRequiredService<Outbox>().SendAsync(); }
+        all.ForEach(s => s.Dispose());
+    }
+}
 --- hint
 Попроси в конструкторе `IServiceScopeFactory`.
 --- hint

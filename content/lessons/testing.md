@@ -16,9 +16,9 @@ public void Discount_is_applied()
     Assert.Equal(900, total);
 }
 ```
-= 5
+= 5 6
 * Чей код вызывает этот тест?
-> Он проверяет заглушку, которой сам же продиктовал ответ. Настоящий расчёт не запускался ни разу. Покрытие при этом считается: строки теста выполнены.
+> Он проверяет заглушку, которой сам же продиктовал ответ. Настоящий расчёт не запускался ни разу. А 92 % дали другие тесты: они прошли по строкам, но результат не проверили. Покрытие говорит, что код выполнялся, а не что он верный.
 :::
 
 Хороший тест отвечает на один вопрос: **упадёт ли он, если сломать код?** Проверь себя прямо сейчас.
@@ -132,7 +132,7 @@ clock.Now += TimeSpan.FromMinutes(9.99);
 T.Check("почти десять минут: ещё активна", booking.IsActive);
 clock.Now += TimeSpan.FromMinutes(0.01);
 T.Check("ровно десять: истекла", !booking.IsActive, "часы подвинули на десять минут, а бронь жива");
-class Clock : TimeProvider { public DateTimeOffset Now = new(2026, 5, 1, 23, 55, 0, TimeSpan.Zero); public override DateTimeOffset GetUtcNow() => Now; }
+class Clock : TimeProvider { public DateTimeOffset Now = new(2026, 5, 1, 23, 55, 0, TimeSpan.Zero); public override DateTimeOffset GetUtcNow() => Now; public override long TimestampFrequency => TimeSpan.TicksPerSecond; public override long GetTimestamp() => Now.UtcTicks; }
 --- rules
 no | DateTime(Offset)?\.(Utc)?Now | Код не спрашивает системные часы
 --- hint

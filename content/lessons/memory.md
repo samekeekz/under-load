@@ -109,11 +109,12 @@ T.Equal("сумма", 42, Csv.Sum("7,14,21"));
 T.Equal("одно число", 5, Csv.Sum("5"));
 T.Equal("отрицательные", -3, Csv.Sum("-5,2"));
 var line = string.Join(',', Enumerable.Range(0, 1000));
+var fresh = string.Join(',', Enumerable.Range(1, 1000));
 Csv.Sum(line);
 long before = GC.GetAllocatedBytesForCurrentThread();
-int sum = Csv.Sum(line);
+int sum = Csv.Sum(fresh);
 long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-T.Check("тысяча чисел без выделений", bytes == 0 && sum == 499500, $"выделено {bytes} байт");
+T.Check("тысяча чисел без выделений", bytes == 0 && sum == 500500, $"выделено {bytes} байт");
 --- hint
 `ReadOnlySpan<char>` это окно в готовую строку: указатель и длина, без копии. `int.Parse` умеет читать прямо из него.
 --- hint
@@ -156,7 +157,7 @@ class Cart { public byte[] Data = new byte[1000]; public void OnSold() { } }
 ::: q
 ? Что ещё держит объекты вечно?
 + Статический `Dictionary`, в который только кладут
-+ `Timer`, который забыли остановить
++ Работающий `Timer`, чей обработчик вызывает метод этого объекта
 - Локальная переменная после выхода из метода
 + `IMemoryCache` без ограничения размера и срока
 > Кэш без вытеснения это утечка с красивым названием.

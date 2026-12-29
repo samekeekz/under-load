@@ -76,7 +76,7 @@ T.Equal("карта", "card/100", shop.Pay("card", 100));
 T.Equal("способ, о котором Checkout не знал", "gift/5", shop.Pay("gift", 5));
 string? error = null; try { shop.Pay("crypto", 1); } catch (ArgumentException e) { error = e.Message; }
 T.Check("неизвестный способ отклонён", error is not null, "оплата неизвестным способом прошла");
-bool early = false; try { _ = new Checkout([new P("card"), new P("card")]); } catch (ArgumentException) { early = true; }
+bool early = false; try { _ = new Checkout([new P("card"), new P("card")]); } catch (Exception) { early = true; }
 T.Check("два одинаковых кода замечены при создании", early, "ошибка осталась до первой оплаты");
 class P(string code) : IPayment { public string Code => code; public string Pay(decimal sum) => $"{code}/{sum}"; }
 --- hint
@@ -90,7 +90,7 @@ class P(string code) : IPayment { public string Code => code; public string Pay(
 ? Состояния билета: продан, возвращён, использован. Нужно вывести цвет, подпись, значок и право на возврат. Что проще?
 - Класс на каждое состояние с четырьмя методами
 + `switch` по перечислению в четырёх местах
-> Новое действие это одна новая функция. А чтобы `switch` не забыл новое состояние, не пиши ветку `_`: компилятор предупредит о пропущенном значении (CS8509). Сделай это предупреждение ошибкой.
+> Новое действие это одна новая функция. А чтобы не забыть новое состояние, пиши `switch`-выражение без ветки `_`: компилятор предупредит о пропущенном значении (CS8509). Сделай это предупреждение ошибкой. Обычный оператор `switch` промолчит.
 :::
 
 | | Новый вариант | Новое действие |
@@ -175,7 +175,7 @@ public class CachedRates(IRates inner) : IRates
 Фабрика нужна в одном случае: **создать объект сложнее, чем написать `new`**. Его параметры известны только сейчас, или жизнью объекта должен управлять кто-то другой.
 
 ::: bug
-? Через пару часов под нагрузкой: `SocketException: Address already in use`. Какая строка?
+? Через пару часов под нагрузкой: `SocketException: Cannot assign requested address`. Какая строка?
 ```cs
 public async Task<decimal> GetAsync(string currency)
 {

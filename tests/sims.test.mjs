@@ -38,6 +38,6 @@ test('пул соединений: цель достижима, исходные
 test('таблица состояний: наивная ломает большинство историй, решение есть, каждая правка нужна', () => {
   const broken = (table) => STORIES.filter((s) => s.check(play(table, s.events))).map((s) => s.name);
   const right = { new: { pay: 'paid', cancel: 'cancelled', expire: 'cancelled', enter: 'deny' }, paid: { pay: 'same', cancel: 'refunded', expire: 'same', enter: 'used' }, used: { pay: 'same', cancel: 'deny', expire: 'same', enter: 'deny' }, cancelled: { pay: 'refunded', cancel: 'same', expire: 'same', enter: 'deny' }, refunded: { pay: 'same', cancel: 'same', expire: 'same', enter: 'deny' } };
-  assert.deepEqual(broken(right), []); assert.equal(broken(naive).length, 7, broken(naive).join('; '));
+  assert.deepEqual(broken(right), []); assert.equal(broken(naive).length, 9, broken(naive).join('; '));
   for (const s of Object.keys(STATES)) for (const e of Object.keys(naive.new)) { if (right[s][e] === naive[s][e]) continue; const t = structuredClone(right); t[s][e] = naive[s][e]; if (STORIES.some((x) => play(right, x.events).steps.some((q) => q.from === s && q.event === e))) assert.ok(broken(t).length, `${s} ${e}: правка ни на что не влияет`); }
 });

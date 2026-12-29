@@ -64,12 +64,35 @@ var wrong = new List<string>();
 foreach (var (days, want) in new[] { (30.0, 1000m), (7.01, 1000m), (7.0, 500m), (3.0, 500m), (1.01, 500m), (1.0, 0m), (0.1, 0m), (-2.0, 0m) })
     if (Refunds.Decide(new(1, 1000, show), show.AddDays(-days)) is var got && got != want) wrong.Add($"за {days} дн. вернули {got}, а нужно {want}");
 T.Check("правило верно на всех границах, без базы и часов", wrong.Count == 0, string.Join("; ", wrong));
-decimal saved = -1;
-var service = new Refunds(id => Task.FromResult(new Ticket(id, 800, DateTime.UtcNow.AddDays(3))), (_, sum) => { saved = sum; return Task.CompletedTask; }, TimeProvider.System);
-T.Equal("сервис возвращает решение", 400m, await service.RefundAsync(5));
-T.Equal("и сохраняет его же", 400m, saved);
+decimal saved = -1; var clock = new Clock { Now = show.AddDays(-7) };
+var service = new Refunds(id => Task.FromResult(new Ticket(id, 800, show)), (_, sum) => { saved = sum; return Task.CompletedTask; }, clock);
+T.Equal("ровно за семь дней сервис возвращает половину", 400m, await service.RefundAsync(5));
+T.Equal("и сохраняет её же", 400m, saved);
+clock.Now = show.AddDays(-8);
+T.Equal("за восемь дней возвращает всё: сервис смотрит на переданные часы", 800m, await service.RefundAsync(5));
+class Clock : TimeProvider { public DateTime Now; public override DateTimeOffset GetUtcNow() => new(Now, TimeSpan.Zero); }
 --- rules
-no | TotalDays[\s\S]*await save | Правило живёт только в Decide
+yes | (=>|=|return|,|\()\s*(Refunds\.)?Decide\( | RefundAsync спрашивает Decide, а не считает сам
+--- bad
+public record Ticket(int Id, decimal Price, DateTime ConcertAt);
+public class Refunds(Func<int, Task<Ticket>> load, Func<int, decimal, Task> save, TimeProvider time)
+{
+    public async Task<decimal> RefundAsync(int id)
+    {
+        var ticket = await load(id); var left = ticket.ConcertAt - time.GetUtcNow().UtcDateTime;
+        var sum = left > TimeSpan.FromDays(7) ? ticket.Price : left > TimeSpan.FromDays(1) ? ticket.Price / 2 : 0;
+        await save(id, sum);
+        return sum;
+    }
+    public static decimal Decide(Ticket t, DateTime now) => (t.ConcertAt - now).TotalDays switch { > 7 => t.Price, > 1 => t.Price / 2, _ => 0 };
+}
+--- bad
+public record Ticket(int Id, decimal Price, DateTime ConcertAt);
+public class Refunds(Func<int, Task<Ticket>> load, Func<int, decimal, Task> save, TimeProvider time)
+{
+    public async Task<decimal> RefundAsync(int id) { var ticket = await load(id); var sum = Decide(ticket, DateTime.UtcNow); await save(id, sum); return sum; }
+    public static decimal Decide(Ticket t, DateTime now) => (t.ConcertAt - now).TotalDays switch { > 7 => t.Price, > 1 => t.Price / 2, _ => 0 };
+}
 --- hint
 Перенеси вычисление `left` и `sum` в `Decide`. Вместо часов используй параметр `now`.
 :::

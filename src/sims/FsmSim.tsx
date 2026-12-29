@@ -23,7 +23,7 @@ export function FsmSim({ onGoal }: SimProps) {
         <ol className="steps">{r.steps.map((s, i) => <li key={i}><span>{EVENTS[s.event]}</span> в состоянии «{STATES[s.from]}»: <strong>{s.cell === 'deny' ? 'отказ' : s.cell === 'same' ? 'без изменений' : `стало «${STATES[s.to]}»`}</strong></li>)}</ol>
         <p className="verdict">{r.bad ? r.bad + '.' : 'Эта история заканчивается правильно.'}</p>
       </div>
-      <ul className="goals"><li className={left ? '' : 'ok'}>Почини таблицу, чтобы все десять историй закончились верно{left ? `. Осталось: ${left}` : ''}</li></ul>
+      <ul className="goals"><li className={left ? '' : 'ok'}>Почини таблицу, чтобы все двенадцать историй закончились верно{left ? `. Осталось: ${left}` : ''}</li></ul>
     </div>
   );
 }

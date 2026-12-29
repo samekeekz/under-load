@@ -20,7 +20,7 @@ export const nodes = (n: PlanNode): PlanNode[] => [n, ...n.children.flatMap(node
 export interface SqlCheck {
   query?: string;      // какой запрос измерять после кода ученика; без него измеряется последний SELECT ученика
   same?: string;       // эталонный запрос: строки должны совпасть
-  try?: { name: string; sql: string; fails?: boolean; rows?: string }[]; // команды после кода ученика: должны пройти, упасть или вернуть такие строки
+  try?: { name: string; sql: string; fails?: boolean; rows?: string }[]; // команды после кода ученика: должны пройти, упасть или вернуть такие строки; sql «@» значит «выполнить код ученика ещё раз»
   code?: [want: 'yes' | 'no', re: string, name: string][]; // правила по тексту запроса
   stale?: boolean; // не собирать статистику за ученика
   maxPages?: number; node?: string; noNode?: string[]; maxNewIndexes?: number; maxIndexKb?: number;

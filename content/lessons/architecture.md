@@ -18,9 +18,8 @@ min: 50
 ::: order
 ? Расставь от центра наружу.
 1. Заказ и его правила: не больше четырёх билетов
-2. Действие «купить билет»: загрузи, проверь, сохрани
-3. Описание того, что действию нужно снаружи: `IPayments`, `IOrders`
-4. EF Core, клиент банка, HTTP-методы
+2. Действие «купить билет» и описание того, что ему нужно: `IPayments`, `IOrders`
+3. HTTP-методы, EF Core и клиент банка, которые эти описания выполняют
 > Поменялся банк, и правишь только внешний круг. Поменялось правило, и правишь центр, а внешний круг не заметит.
 :::
 
@@ -61,15 +60,16 @@ public static class Boundary
             .Concat(t.GetProperties(All).Select(p => p.PropertyType));
 }
 --- tests
-var all = new[] { typeof(Shop.Domain.Order), typeof(Shop.Domain.Pricing), typeof(Shop.Domain.Refund), typeof(Shop.Domain.Hall), typeof(Shop.Infrastructure.SqlOrders), typeof(Shop.Web.Api) };
+var all = new[] { typeof(Shop.Domain.Order), typeof(Shop.Domain.Pricing), typeof(Shop.Domain.Refund), typeof(Shop.Domain.Hall), typeof(Shop.Domain.Report), typeof(Shop.Infrastructure.SqlOrders), typeof(Shop.Web.Api) };
 var found = Boundary.Violations(all);
 T.Check("конструктор", found.Contains("Order"), string.Join(", ", found));
 T.Check("закрытое поле", found.Contains("Pricing"), string.Join(", ", found));
 T.Check("свойство", found.Contains("Refund"), string.Join(", ", found));
 T.Check("чистый класс не обвинён", !found.Contains("Hall"), "Hall ни от кого не зависит");
 T.Check("наружным слоям можно", !found.Contains("Api") && !found.Contains("SqlOrders"), "внешний слой имеет право знать о базе");
-T.Equal("по алфавиту и без повторов", "Order, Pricing, Refund", string.Join(", ", found));
-namespace Shop.Domain { using Shop.Infrastructure; class Order { public Order(SqlOrders db) { } } class Pricing { static SqlOrders? cache = null; public object? Get() => cache; } class Refund { public SqlOrders? Store { get; set; } } class Hall(int seats) { public int Seats => seats; } }
+T.Check("вычисляемое свойство без поля", found.Contains("Report"), string.Join(", ", found));
+T.Equal("по алфавиту и без повторов", "Order, Pricing, Refund, Report", string.Join(", ", found));
+namespace Shop.Domain { using Shop.Infrastructure; class Order { public Order(SqlOrders db) { } } class Pricing { static SqlOrders? cache = null; public object? Get() => cache; } class Refund { public SqlOrders? Store { get; set; } } class Report { public SqlOrders? Last => null; } class Hall(int seats) { public int Seats => seats; } }
 namespace Shop.Infrastructure { class SqlOrders { } }
 namespace Shop.Web { using Shop.Infrastructure; class Api(SqlOrders db) { public object Db => db; } }
 --- hint
@@ -158,7 +158,7 @@ public class SalesDb : DbContext
 ```
 = 7
 * Чей это `Concert`?
-> Внешний ключ в чужую схему. Теперь каталог не переехать, не очистить и не вынести в отдельный сервис. Между модулями хранят только номер, а целостность держат событиями: «концерт отменён». Цена: база больше не поймает ссылку в пустоту.
+> Продажи привязались к чужой сущности. EF заведёт её копию в своей схеме, `sales."Concert"`, а если указать настоящую таблицу, получится внешний ключ в чужую схему. Тогда каталог не переехать, не очистить и не вынести в отдельный сервис. Между модулями хранят только номер, а целостность держат событиями: «концерт отменён». Цена: база больше не поймает ссылку в пустоту.
 :::
 
 # choose | Что взять

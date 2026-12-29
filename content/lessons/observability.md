@@ -108,6 +108,33 @@ try { await new Payments(source, () => throw new TimeoutException("банк мо
 T.Check("исключение летит дальше", thrown);
 T.Equal("статус ошибки", ActivityStatusCode.Error, seen.SingleOrDefault()?.Status);
 T.Equal("текст ошибки", "банк молчит", seen.SingleOrDefault()?.StatusDescription);
+seen.Clear(); string? trace = null;
+try { await new Payments(source, BankIsDown).PayAsync(44); } catch (InvalidOperationException e) { trace = e.StackTrace; }
+T.Equal("другое исключение тоже отмечено", "Error нет денег 44", $"{seen.SingleOrDefault()?.Status} {seen.SingleOrDefault()?.StatusDescription} {seen.SingleOrDefault()?.GetTagItem("order.id")}");
+T.Check("место ошибки не потеряно", trace?.Contains("BankIsDown") == true, "в стеке нет метода, который упал: throw e начинает стек заново");
+static Task BankIsDown() => throw new InvalidOperationException("нет денег");
+--- bad
+public class Payments(ActivitySource source, Func<Task> charge)
+{
+    public async Task PayAsync(int orderId)
+    {
+        using var activity = source.StartActivity("pay");
+        activity?.SetTag("order.id", orderId);
+        try { await charge(); }
+        catch (Exception e) { activity?.SetStatus(ActivityStatusCode.Error, e.Message); throw e; }
+    }
+}
+--- bad
+public class Payments(ActivitySource source, Func<Task> charge)
+{
+    public async Task PayAsync(int orderId)
+    {
+        using var activity = source.StartActivity("pay");
+        activity?.SetTag("order.id", orderId);
+        try { await charge(); }
+        catch (TimeoutException e) { activity?.SetStatus(ActivityStatusCode.Error, e.Message); throw; }
+    }
+}
 --- hint
 `using var activity = source.StartActivity("pay");` вернёт `null`, если слушателей нет. Поэтому везде `activity?.`
 --- hint

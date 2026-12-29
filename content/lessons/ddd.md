@@ -59,7 +59,10 @@ try { b.Add(4); } catch (InvalidOperationException) { }   // если повто
 T.Check("пятый билет отклонён", Refused(() => b.Add(5)));
 var hole = "";
 if (b.Seats is ICollection<int> { IsReadOnly: false } list) { list.Add(99); if (b.Seats.Count() > 4) hole = "через Seats добавлен пятый билет"; }
-T.Check("в обход Add билет не добавить", hole == "", hole);
+if (b.Seats is int[] cells) { int was = cells[0]; cells[0] = 99; if (b.Seats.First() == 99) hole = "через Seats место подменено на 99"; cells[0] = was; }
+T.Check("в обход Add места не изменить", hole == "", hole);
+var open = typeof(Booking).GetFields().Select(f => f.Name).ToArray();
+T.Check("открытых полей нет", open.Length == 0, "открыто поле: " + string.Join(", ", open));
 var setters = typeof(Booking).GetProperties().Where(p => p.SetMethod is { IsPublic: true }).Select(p => p.Name).ToArray();
 T.Check("свойства снаружи не меняются", setters.Length == 0, "открыт set: " + string.Join(", ", setters));
 T.Check("пустую бронь не подтвердить", Refused(() => new Booking().Confirm()));
@@ -85,7 +88,7 @@ public class Booking
 `IReadOnlyList<int> Seats => seats` не защищает: снаружи его можно привести обратно к `List<int>`. Верни `seats.AsReadOnly()`.
 :::
 
-EF Core умеет работать с закрытым полем: найдёт `seats` по имени свойства `Seats` сам.
+EF Core умеет работать с закрытым полем. Коллекцию дочерних сущностей он найдёт по имени сам: свойство `Lines`, поле `lines`. А список чисел, как здесь, надо объявить явно: `b.PrimitiveCollection(x => x.Seats)`. Иначе он молча сохранит бронь без мест.
 
 # value | Объекты-значения
 `decimal price`, `string email`, `int userId`, `int concertId`. Перепутал два `int` местами, и компилятор молчит.
@@ -110,7 +113,7 @@ True
 Нельзя сложить KZT и USD
 :::
 
-Объект-значение сравнивают по содержимому, менять его нельзя, а **неверный создать не получится**. Правило про валюты теперь одно на всю программу.
+Объект-значение сравнивают по содержимому, и менять его нельзя. Правило про валюты теперь одно на всю программу. Проверки ставят в конструктор: «валюта указана», «сумма не меньше нуля». Тогда неверного значения в программе просто нет. Оговорка одна: у `struct` всегда есть `default`, он создаётся мимо конструктора. Где это опасно, бери `record class`.
 
 ::: q
 ? Что из этого лучше сделать объектом-значением, а не сущностью?

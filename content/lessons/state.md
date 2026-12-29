@@ -7,7 +7,7 @@ min: 55
 Проверок «если» в коде двадцать, и каждая появилась после происшествия. Что ещё забыли?
 
 ::: sim fsm
-Здесь правила и десять историй из жизни. Нажми на историю и посмотри, где она свернула не туда.
+Здесь правила и двенадцать историй из жизни. Нажми на историю и посмотри, где она свернула не туда.
 :::
 
 Двадцать клеток: пять состояний на четыре события. Россыпь `if` прячет незаполненные клетки, а таблица их показывает.
@@ -22,7 +22,7 @@ min: 55
 
 # state | Состояние в коде
 ::: task cs
-Опиши переходы одной таблицей. `Apply` возвращает `true`, если событие принято. Повтор того, что уже сделано (`Pay` на оплаченном, `Cancel` на отменённом и возвращённом), принимается, но ничего не меняет и **не шлёт эффектов**. Недопустимое возвращает `false`. Эффекты: `ticket` при оплате, `refund` при возврате денег.
+Опиши переходы одной таблицей. `Apply` возвращает `true`, если событие принято. Повтор того, что уже сделано (`Pay` на оплаченном, использованном и возвращённом, `Cancel` на отменённом и возвращённом), принимается, но ничего не меняет и **не шлёт эффектов**. Деньги пришли на отменённый заказ: прими и верни их. Остальное недопустимо и возвращает `false`. Эффекты: `ticket` при оплате, `refund` при возврате денег.
 --- start
 public enum State { New, Paid, Used, Cancelled, Refunded }
 public enum Event { Pay, Cancel, Enter }
@@ -84,6 +84,10 @@ T.Equal("вход по возвращённому", "Refunded [ticket,refund] д
 T.Equal("второй по тому же билету", "Used [ticket] да да нет", Play(Event.Pay, Event.Enter, Event.Enter));
 T.Equal("вход без оплаты", "New [] нет", Play(Event.Enter));
 T.Equal("деньги пришли после отмены", "Refunded [refund] да да", Play(Event.Cancel, Event.Pay));
+T.Equal("банк повторил уведомление после входа", "Used [ticket] да да да", Play(Event.Pay, Event.Enter, Event.Pay));
+T.Equal("банк повторил уведомление после возврата", "Refunded [ticket,refund] да да да", Play(Event.Pay, Event.Cancel, Event.Pay));
+T.Equal("двойная отмена до оплаты", "Cancelled [] да да", Play(Event.Cancel, Event.Cancel));
+T.Equal("вход по отменённому", "Cancelled [] да нет", Play(Event.Cancel, Event.Enter));
 --- hint
 Ключ таблицы это пара `(State, Event)`, значение: куда перейти и какой эффект.
 --- hint
@@ -105,12 +109,18 @@ update tickets set status = 'refunded' where id = 5 returning id;
 --- solution
 update tickets set status = 'refunded' where id = 5 and status = 'paid' returning id;
 --- check
-{"code":[["yes","where[\\s\\S]*status\\s*=\\s*'paid'|where[\\s\\S]*'paid'\\s*=\\s*status","Команда проверяет, из какого состояния уходим"]],"try":[{"name":"Заказ 5 возвращён","sql":"select status from tickets where id = 5","rows":"^refunded$"},{"name":"Остальные не тронуты","sql":"select string_agg(status, ',' order by id) from tickets where id <> 5","rows":"^used,paid$"}]}
+{"code":[["yes","where[\\s\\S]*status\\s*(=\\s*'paid'|in\\s*\\(\\s*'paid'\\s*\\))|where[\\s\\S]*'paid'\\s*=\\s*status","Команда проверяет, из какого состояния уходим"],["no","\\(\\s*select","Условие стоит в самой команде, а не в подзапросе"],["yes","returning","Команда возвращает id"]],"try":[{"name":"Заказ 5 возвращён","sql":"select status from tickets where id = 5","rows":"^refunded$"},{"name":"Остальные не тронуты","sql":"select string_agg(status, ',' order by id) from tickets where id <> 5","rows":"^used,paid$"}]}
+--- bad
+update tickets set status = 'refunded' where id = (select id from tickets where id = 5 and status = 'paid') returning id;
+--- bad
+update tickets set status = 'refunded' where id = 5 and status = 'paid';
 --- hint
 Добавь в `where` состояние, из которого разрешён переход.
 :::
 
 Второй дождётся первого, перечитает строку, увидит `refunded` и изменит ноль строк. Ты уже знаешь почему из урока про изоляцию.
+
+А вот `where id = (select id … and status = 'paid')` не спасает. После ожидания Postgres перепроверит только условие самой команды, `id = 5`, а подзапрос заново не выполнит. На настоящей базе обе команды вернули `5`, то есть деньги ушли дважды.
 
 # observer | Подписчики
 Заказ оплачен: письмо, баллы, статистика. **Observer** позволяет заказу не знать о них. В C# это `event`, и у него есть сюрприз.

@@ -33,7 +33,7 @@ CQRS это всего лишь «команды и запросы идут ра
 :::
 
 ::: task sql
-Ступень вторая. Таблица `concert_stats` хранит готовые числа для страницы. Пришёл оплаченный заказ: обнови строку концерта 7 одной командой. Строки может ещё **не быть**. Добавь к `sold` единицу, к `revenue` 15 000.
+Ступень вторая. Таблица `concert_stats` хранит готовые числа для страницы. Пришёл оплаченный заказ: обнови строку концерта 7 одной командой. Строки может ещё **не быть**. Добавь к `sold` единицу, к `revenue` 15 000. Я выполню команду дважды: для первого заказа и для второго.
 --- before
 create table concert_stats (concert_id int primary key, sold int not null, revenue numeric not null);
 insert into concert_stats values (3, 10, 100000);
@@ -44,7 +44,13 @@ insert into concert_stats (concert_id, sold, revenue) values (7, 1, 15000)
 on conflict (concert_id) do update
 set sold = concert_stats.sold + excluded.sold, revenue = concert_stats.revenue + excluded.revenue;
 --- check
-{"try":[{"name":"Строка концерта 7 появилась","sql":"select sold || ' ' || revenue from concert_stats where concert_id = 7","rows":"^1 15000$"},{"name":"Чужие не тронуты","sql":"select sold || ' ' || revenue from concert_stats where concert_id = 3","rows":"^10 100000$"}],"code":[["yes","on\\s+conflict","Работает и когда строка есть, и когда её нет"],["yes","concert_stats\\.sold\\s*\\+|sold\\s*=\\s*excluded\\.sold\\s*\\+","Прибавляет к тому, что лежит в таблице"]]}
+{"try":[{"name":"Первый заказ: строка концерта 7 появилась","sql":"select sold || ' ' || revenue from concert_stats where concert_id = 7","rows":"^1 15000$"},{"name":"Команда проходит и второй раз","sql":"@"},{"name":"Второй заказ прибавился, а не затёр первый","sql":"select sold || ' ' || revenue from concert_stats where concert_id = 7","rows":"^2 30000$"},{"name":"Чужие не тронуты","sql":"select sold || ' ' || revenue from concert_stats where concert_id = 3","rows":"^10 100000$"}],"code":[["yes","on\\s+conflict|merge\\s+into","Одна команда на оба случая: строка есть и строки нет"]]}
+--- bad
+insert into concert_stats (concert_id, sold, revenue) values (7, 1, 15000)
+on conflict (concert_id) do update set sold = concert_stats.sold + 1, revenue = excluded.revenue;
+--- bad
+insert into concert_stats (concert_id, sold, revenue) values (7, 1, 15000)
+on conflict (concert_id) do update set sold = concert_stats.sold + excluded.sold;
 --- hint
 `insert … on conflict (concert_id) do update set …`. Старое значение: `concert_stats.sold`, новое: `excluded.sold`.
 :::
@@ -118,6 +124,7 @@ public static class Bonus
 Event[] log = [new Earned(1, 500), new Spent(2, 200), new Earned(3, 100), new Burned(4), new Earned(5, 50)];
 T.Equal("баланс по всей истории", new Balance(50, 5), Bonus.Replay(log));
 T.Equal("баланс на третье событие", new Balance(400, 3), Bonus.Replay(log.Take(3)));
+T.Equal("баллы сгорели, событие учтено", new Balance(0, 4), Bonus.Replay(log.Take(4)));
 T.Equal("со снимка получается то же", new Balance(50, 5), Bonus.Replay(log.Skip(3), new Balance(400, 3)));
 T.Equal("событие доставлено дважды", new Balance(300, 2), Bonus.Replay([log[0], log[1], log[1]]));
 T.Equal("снимок и вся история вместе", new Balance(50, 5), Bonus.Replay(log, new Balance(400, 3)));
