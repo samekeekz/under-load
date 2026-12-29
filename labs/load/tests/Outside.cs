@@ -24,6 +24,8 @@ public class Db
 public class Journal
 {
     readonly Lock disk = new(); public readonly ConcurrentQueue<int> Seen = new();
+    /// <summary>Сколько миллисекунд длится одна запись, хоть одна строка в ней, хоть пятьсот.</summary>
+    public int WriteMs = 5;
     public void Write(int id) => WriteMany([id]);
-    public void WriteMany(IReadOnlyCollection<int> ids) { lock (disk) { Thread.Sleep(5); foreach (var id in ids) Seen.Enqueue(id); } }
+    public void WriteMany(IReadOnlyCollection<int> ids) { lock (disk) { Thread.Sleep(WriteMs); foreach (var id in ids) Seen.Enqueue(id); } }
 }

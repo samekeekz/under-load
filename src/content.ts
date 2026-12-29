@@ -4,6 +4,7 @@ import type { RedisCheck } from './engines/redis';
 import raw from './generated/index.json';
 import type { Rule } from './engines/rules';
 import type { SqlCheck } from './engines/plan';
+import type { Case, Choice, Node, Wire } from './blocks/design.model';
 
 export interface Option { ok: boolean; text: string; why?: string }
 export interface Question { key: string; text: string; code?: string; options?: Option[]; answer?: string; hint?: string; why: string }
@@ -21,6 +22,7 @@ export type Block =
   | B<'explain', { text: string; points: string[]; sample: string }>
   | B<'trace', { title: string; panes: string[]; code?: string[]; frames: { lines: number[]; values: string[]; say: string; q?: Question }[] }>
   | B<'sim', { name: string; params: Record<string, any>; goal: string }>
+  | B<'design', { title: string; nodes: Node[]; wires: Wire[]; choices: Choice[]; cases: Case[]; why: string }>
   | B<'note', { title: string; text: string }>
   | B<'sources', { list: Source[] }>;
 export interface Step { id: string; title: string; blocks: Block[] }

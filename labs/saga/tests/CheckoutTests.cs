@@ -115,7 +115,7 @@ public class CheckoutTests : IAsyncLifetime
     {
         // Первый «списать» замирает и токен не слушает, как поток под сборкой мусора. Очнётся, только когда второй уже занят тем же шагом.
         int call = 0; var second = new TaskCompletionSource(); world.Fault = async (name, after, _) => { if (name != "списать" || after) return; if (Interlocked.Increment(ref call) == 1) { await second.Task.WaitAsync(TimeSpan.FromSeconds(8)); await Task.Delay(150); throw refused ? new Refused("банк передумал") : new IOException("связь оборвалась"); } if (call == 2) { second.TrySetResult(); await Task.Delay(500); } };
-        Start(1); Start(1); await Buy(41); await second.Task.WaitAsync(TimeSpan.FromSeconds(8)); await Task.Delay(1200); await Finish(41, "confirmed"); Assert.Equal([18_000m], world.Charged.Values); Assert.Equal(41, world.Seats[12]); Assert.True(call == 2, $"списать звали {call} раза, хватило бы двух");
+        Start(2); Start(2); await Buy(41); await second.Task.WaitAsync(TimeSpan.FromSeconds(8)); await Task.Delay(1200); await Finish(41, "confirmed"); Assert.Equal([18_000m], world.Charged.Values); Assert.Equal(41, world.Seats[12]); Assert.True(call == 2, $"списать звали {call} раза, хватило бы двух");
     }
 
     [Fact(DisplayName = "12. Сервер убит посреди приёма заказа: нет заказа, о котором забыли")]

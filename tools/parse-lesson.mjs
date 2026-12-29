@@ -12,11 +12,15 @@
 //   ::: explain               ? вопрос, «* что должно прозвучать», «> пример ответа»
 //   ::: trace Заголовок       пошаговый разбор: «| Колонка | Колонка |», код в ```, шаги «@ 2,3 | значение | значение», текст, при желании вопрос
 //   ::: sim имя {json}        цель словами или пусто
+//   ::: design Название       собери схему: «node id 1,0 | Имя | подпись | условие», «wire a > b | подпись | условие» (~> это событие), «choice id | вопрос» и «- id | вариант»,
+//                             «case испытание» и «yes|no | условие | что будет» (первое подошедшее), «> вывод». Условие: «cache=redis/memory, key=seq» или «*». Столбец 0–3, строка 0–2.
 //   ::: note Заголовок        врезка
 //   ::: sources               «вид | язык | название | адрес | зачем открывать»
 //   ::: quiz                  вопросы подряд
 //   :::                       конец блока
-export const ACTIVE = ['predict', 'q', 'run', 'task', 'order', 'bug', 'explain', 'trace', 'sim'];
+import { box, crosses, every, judge, match, span } from '../src/blocks/design.model.ts';
+
+export const ACTIVE = ['predict', 'q', 'run', 'task', 'order', 'bug', 'explain', 'trace', 'sim', 'design'];
 const KINDS = [...ACTIVE, 'note', 'sources', 'quiz'];
 const SOURCE_KINDS = ['документация', 'статья', 'книга', 'видео', 'инструмент', 'курс'];
 
@@ -155,6 +159,7 @@ export function parseBlock(head, body, where) {
       if (!m) throw new Error(`${where}: формат симулятора`);
       return { kind, name: m[1], params: m[2] ? JSON.parse(m[2]) : {}, goal: body.trim() };
     }
+    case 'design': return parseDesign(lines.filter((l) => l.trim()), arg, where);
     case 'note': if (!arg) throw new Error(`${where}: врезка без заголовка`); return { kind, title: arg, text: body.trim() };
     case 'sources': return { kind, list: lines.map((l) => {
       const [type, lang, title, url, why] = l.split(' | ').map((s) => s.trim());
@@ -163,6 +168,39 @@ export function parseBlock(head, body, where) {
     }) };
     default: throw new Error(`${where}: неизвестный блок ${kind}`);
   }
+}
+
+// Перебираем все сочетания решений: на каждое испытание есть ответ, верная сборка существует, случайно её не соберёшь, мёртвых текстов нет.
+function parseDesign(lines, title, where) {
+  const d = { nodes: [], wires: [], choices: [], cases: [], why: '' }, bad = (t) => { throw new Error(`${where}: схема: ${t}`); };
+  const cond = (s = '*') => (s.trim() === '*' || !s.trim() ? [] : s.split(',').map((x) => { const m = x.trim().match(/^([\w-]+)=([\w/-]+)$/); if (!m) bad(`условие ${s}`); return [m[1], m[2].split('/')]; }));
+  for (const line of lines) {
+    const [head, ...rest] = line.split(/\s+\|(?=\s|$)/).map((s) => s.trim()); let m; // пустая подпись: «a > b | | условие»
+    if ((m = head.match(/^node ([\w-]+) ([0-3]),([0-2])$/))) { const [name, sub = '', when] = rest; if (!name || name.length > 13 || sub.length > 16) bad(`узел ${line}`); d.nodes.push({ id: m[1], col: +m[2], row: +m[3], name, sub, when: cond(when) }); }
+    else if ((m = head.match(/^wire ([\w-]+) (~?>) ([\w-]+)$/))) { const [text = '', when] = rest; if (text.length > 13) bad(`подпись ${text}`); d.wires.push({ from: m[1], to: m[3], event: m[2] === '~>', text, when: cond(when) }); }
+    else if ((m = head.match(/^choice ([\w-]+)$/)) && rest[0]) d.choices.push({ id: m[1], text: rest[0], options: [] });
+    else if ((m = head.match(/^- ([\w-]+)$/)) && rest[0] && d.choices.length && !d.cases.length) d.choices.at(-1).options.push({ id: m[1], text: rest.join(' | ') });
+    else if (line.startsWith('case ')) d.cases.push({ text: line.slice(5).trim(), rules: [] });
+    else if (/^(yes|no)$/.test(head) && rest.length === 2 && d.cases.length) d.cases.at(-1).rules.push({ ok: head === 'yes', when: cond(rest[0]), say: rest[1] });
+    else if (line.startsWith('> ')) d.why = d.why ? `${d.why} ${line.slice(2)}` : line.slice(2);
+    else bad(`непонятная строка: ${line}`);
+  }
+  if (!title || !d.why || d.nodes.length < 3 || d.choices.length < 3 || d.cases.length < 4) bad('нужны название, вывод, три узла, три решения и четыре испытания');
+  const ids = new Set(d.nodes.map((n) => n.id)), opts = new Map(d.choices.map((c) => [c.id, new Set(c.options.map((o) => o.id))]));
+  if (d.choices.some((c) => c.options.length < 2) || d.wires.some((w) => !ids.has(w.from) || !ids.has(w.to))) bad('решение из одного варианта или стрелка в никуда');
+  for (const when of [...d.nodes, ...d.wires, ...d.cases.flatMap((c) => c.rules)].map((x) => x.when)) for (const [k, list] of when) for (const v of list) if (!opts.get(k)?.has(v)) bad(`нет варианта ${k}=${v}`);
+  const all = every(d.choices), used = new Set(), wins = [];
+  for (const p of all) {
+    const res = judge(d.cases, p), at = JSON.stringify(p); res.forEach((r, i) => { if (!r) bad(`испытание «${d.cases[i].text}» не знает ответа для ${at}`); used.add(r); }); if (res.every((r) => r.ok)) wins.push(p);
+    const nodes = d.nodes.filter((n) => match(n.when, p)), by = new Map(nodes.map((n) => [n.id, n])), wires = d.wires.filter((w) => match(w.when, p) && by.has(w.from) && by.has(w.to)), pairs = wires.map((w) => [w.from, w.to].sort().join());
+    if (new Set(nodes.map((n) => `${n.col},${n.row}`)).size !== nodes.length) bad(`два узла на одном месте при ${at}`); if (new Set(pairs).size !== pairs.length) bad(`две стрелки между одной парой при ${at}`);
+    for (const n of nodes) if (!wires.some((w) => w.from === n.id || w.to === n.id)) bad(`узел ${n.id} висит один при ${at}`);
+    for (const tall of [false, true]) for (const w of wires) for (const n of nodes) if (n.id !== w.from && n.id !== w.to && crosses(span(box(by.get(w.from), tall), box(by.get(w.to), tall)), box(n, tall))) bad(`стрелка ${w.from}-${w.to} идёт через ${n.id} при ${at}`);
+  }
+  for (const c of d.cases) for (const r of c.rules) if (!used.has(r)) bad(`до текста не дойти: ${r.say.slice(0, 60)}`);
+  if (!wins.length) bad('верной сборки нет'); if (wins.length > all.length * 0.15) bad(`верных сборок ${wins.length} из ${all.length}: слишком легко`);
+  for (const c of d.choices) if (new Set(wins.map((p) => p[c.id])).size === c.options.length) bad(`решение ${c.id} ни на что не влияет`);
+  return { kind: 'design', title, ...d };
 }
 
 export function parseLesson(src, id) {

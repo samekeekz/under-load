@@ -93,6 +93,7 @@ function render(b, w) {
     case 'explain': return { ...b, text: inline(b.text, w), points: b.points.map((p) => inline(p, w)), sample: inline(b.sample, w) };
     case 'trace': return { ...b, title: inline(b.title, w), panes: b.panes.map((x) => inline(x, w)), code: b.code ? codeLines(b.code, b.lang) : undefined, frames: b.frames.map((f) => ({ ...f, values: f.values.map((x) => inline(x, w)), say: markdown(f.say, w), ...(f.q && { q: question(f.q, w) }) })) };
     case 'sim': return { ...b, goal: b.goal ? markdown(b.goal, w) : '' };
+    case 'design': return { ...b, title: inline(b.title, w), why: inline(b.why, w), choices: b.choices.map((c) => ({ ...c, text: inline(c.text, w), options: c.options.map((o) => ({ ...o, text: inline(o.text, w) })) })), cases: b.cases.map((c) => ({ text: inline(c.text, w), rules: c.rules.map((r) => ({ ...r, say: inline(r.say, w) })) })) };
     case 'note': return { ...b, title: inline(b.title, w), text: markdown(b.text, w) };
     default: return b;
   }
@@ -105,7 +106,7 @@ for (const f of fs.readdirSync(path.join(ROOT, 'content/lessons')).filter((x) =>
   if (!course.some((t) => t.chapters.some((c) => c.id === id))) throw new Error(`урок ${id} не входит в программу`);
   lesson.steps = lesson.steps.map((s) => ({ ...s, blocks: s.blocks.map((b) => render(b, `${id}/${s.id}`)) }));
   fs.writeFileSync(path.join(OUT, 'lessons', id + '.json'), JSON.stringify(lesson));
-  ready[id] = { min: lesson.min, about: lesson.about, steps: lesson.steps.map((s) => ({ id: s.id, title: s.title, need: s.blocks.filter((b) => ['predict', 'q', 'task', 'order', 'bug', 'explain', 'trace'].includes(b.kind) || (b.kind === 'sim' && b.goal)).map((b) => b.id), quiz: s.blocks.some((b) => b.kind === 'quiz') })) };
+  ready[id] = { min: lesson.min, about: lesson.about, steps: lesson.steps.map((s) => ({ id: s.id, title: s.title, need: s.blocks.filter((b) => ['predict', 'q', 'task', 'order', 'bug', 'explain', 'trace', 'design'].includes(b.kind) || (b.kind === 'sim' && b.goal)).map((b) => b.id), quiz: s.blocks.some((b) => b.kind === 'quiz') })) };
 }
 // Лаборатории: условие из labs/<id>/README.md, первая строка это заголовок
 fs.mkdirSync(path.join(OUT, 'labs'));

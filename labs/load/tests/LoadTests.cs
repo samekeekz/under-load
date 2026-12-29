@@ -66,7 +66,7 @@ public class LoadTests
     [Fact(DisplayName = "8. Быстрый, но честный: места свежие, все просмотры в журнале, и при остановке тоже")]
     public async Task Honest()
     {
-        var db = new Db(); var journal = new Journal(); var app = Shop.Build(db, journal); app.Urls.Add("http://127.0.0.1:0"); await app.StartAsync(); using var http = new HttpClient { BaseAddress = new(app.Urls.First()) };
+        var db = new Db(); var journal = new Journal { WriteMs = 300 }; var app = Shop.Build(db, journal); app.Urls.Add("http://127.0.0.1:0"); await app.StartAsync(); using var http = new HttpClient { BaseAddress = new(app.Urls.First()) };
         Assert.Equal(new Page(9, "Концерт 9", "Зал 2", 1000), await http.GetFromJsonAsync<Page>("/concerts/9")); db.Sell(3); Assert.Equal(997, (await http.GetFromJsonAsync<Page>("/concerts/9"))!.SeatsLeft);
         await Task.WhenAll(Enumerable.Range(1, 200).Select(i => http.GetAsync($"/concerts/{i}"))); await app.StopAsync(); await app.DisposeAsync();
         Assert.True(journal.Seen.Count == 202, $"просмотров 202, в журнале {journal.Seen.Count}");
