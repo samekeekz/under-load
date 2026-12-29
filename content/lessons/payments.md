@@ -79,8 +79,8 @@ app.MapPost("/bank/hook", async (HttpRequest http, NpgsqlDataSource db) =>
 Напиши функцию `transfer(ключ, откуда, куда, сколько)`.
 
 - Денег хватает: меняются оба счёта, в `posting` две строки, вернуть `'ok'`.
-- Тот же ключ второй раз: ничего не меняем, возвращаем `'repeat'`.
-- Денег не хватает, счёта нет или сумма не больше нуля: ошибка, и никаких следов, в том числе ключа.
+- Тот же ключ второй раз: ничего не меняем, возвращаем `'repeat'`. Ту ли сумму прислали, проверяет API до нас.
+- Денег не хватает, счёта нет, сумма не больше нуля или мельче тиына (0.005): ошибка, и никаких следов, в том числе ключа.
 - Встречные переводы не должны запереть друг друга.
 --- before
 create table acct (id int primary key, name text not null, balance numeric(14, 2) not null check (balance >= 0));
@@ -97,7 +97,7 @@ end $$;
 --- solution
 create function transfer(p_key text, p_from int, p_to int, p_sum numeric) returns text language plpgsql as $$
 begin
-  if p_sum <= 0 then raise exception 'сумма должна быть больше нуля'; end if;
+  if p_sum <= 0 or p_sum <> round(p_sum, 2) then raise exception 'сумма должна быть больше нуля и целой в тиынах'; end if;
 
   insert into transfers (key) values (p_key) on conflict do nothing;
   if not found then return 'repeat'; end if;
@@ -113,7 +113,25 @@ begin
   return 'ok';
 end $$;
 --- check
-{"code":[["yes","order\\s+by\\s+id\\s+for\\s+(no\\s+key\\s+)?update","Счета запираются в одном порядке"]],"try":[{"name":"Перевод прошёл","sql":"select transfer('a1', 1, 2, 3000)","rows":"^ok$"},{"name":"Балансы изменились","sql":"select string_agg(balance::text, ' ' order by id) from acct","rows":"^7000.00 3000.00 0.00$"},{"name":"В журнале две строки, сумма ноль","sql":"select count(*), sum(amount) from posting where key = 'a1'","rows":"^2 \\| 0.00$"},{"name":"Тот же ключ это повтор","sql":"select transfer('a1', 1, 2, 3000)","rows":"^repeat$"},{"name":"И деньги не сдвинулись","sql":"select balance from acct where id = 1","rows":"^7000.00$"},{"name":"Не хватает денег: ошибка","sql":"select transfer('a2', 1, 2, 7000.01)","fails":true},{"name":"Отрицательная сумма: ошибка, а не кража","sql":"select transfer('a3', 1, 2, -500)","fails":true},{"name":"Нет получателя: ошибка","sql":"select transfer('a4', 1, 99, 100)","fails":true},{"name":"Неудачи не оставили следов","sql":"select (select count(*) from transfers), (select count(*) from posting), (select sum(balance) from acct)","rows":"^1 \\| 2 \\| 10000.00$"},{"name":"Ключ неудачи можно использовать снова","sql":"select transfer('a2', 1, 3, 7000)","rows":"^ok$"},{"name":"Баланс каждого счёта сходится с журналом","sql":"select bool_and(a.balance = coalesce(p.s, 0) + case when a.id = 1 then 10000 else 0 end) from acct a left join (select acct, sum(amount) s from posting group by acct) p on p.acct = a.id","rows":"^t(rue)?$"}]}
+{"code":[["yes","order\\s+by\\s+(\\w+\\.)?id\\s+for\\s+(no\\s+key\\s+)?update","Счета запираются в одном порядке"]],"try":[{"name":"Перевод прошёл","sql":"select transfer('a1', 1, 2, 3000)","rows":"^ok$"},{"name":"Балансы изменились","sql":"select string_agg(balance::text, ' ' order by id) from acct","rows":"^7000.00 3000.00 0.00$"},{"name":"В журнале две строки, сумма ноль","sql":"select count(*), sum(amount) from posting where key = 'a1'","rows":"^2 \\| 0.00$"},{"name":"Тот же ключ это повтор","sql":"select transfer('a1', 1, 2, 3000)","rows":"^repeat$"},{"name":"И деньги не сдвинулись","sql":"select balance from acct where id = 1","rows":"^7000.00$"},{"name":"Не хватает денег: ошибка","sql":"select transfer('a2', 1, 2, 7000.01)","fails":true},{"name":"Отрицательная сумма: ошибка, а не кража","sql":"select transfer('a3', 1, 2, -500)","fails":true},{"name":"Нет получателя: ошибка","sql":"select transfer('a4', 1, 99, 100)","fails":true},{"name":"Полтиына: ошибка, иначе каждая сторона округлится сама","sql":"select transfer('a5', 1, 2, 0.005)","fails":true},{"name":"Неудачи не оставили следов","sql":"select (select count(*) from transfers), (select count(*) from posting), (select sum(balance) from acct)","rows":"^1 \\| 2 \\| 10000.00$"},{"name":"Ключ неудачи можно использовать снова","sql":"select transfer('a2', 1, 3, 7000)","rows":"^ok$"},{"name":"Баланс каждого счёта сходится с журналом","sql":"select bool_and(a.balance = coalesce(p.s, 0) + case when a.id = 1 then 10000 else 0 end) from acct a left join (select acct, sum(amount) s from posting group by acct) p on p.acct = a.id","rows":"^t(rue)?$"}]}
+--- bad
+create function transfer(p_key text, p_from int, p_to int, p_sum numeric) returns text language plpgsql as $$
+begin
+  if p_sum <= 0 then raise exception 'сумма должна быть больше нуля и целой в тиынах'; end if;
+
+  insert into transfers (key) values (p_key) on conflict do nothing;
+  if not found then return 'repeat'; end if;
+
+  perform 1 from acct where id in (p_from, p_to) order by id for update;   -- замки в одном порядке
+
+  update acct set balance = balance - p_sum where id = p_from and balance >= p_sum;
+  if not found then raise exception 'не хватает денег или нет счёта'; end if;   -- откатит и ключ
+  update acct set balance = balance + p_sum where id = p_to;
+  if not found then raise exception 'нет счёта получателя'; end if;
+
+  insert into posting (key, acct, amount) values (p_key, p_from, -p_sum), (p_key, p_to, p_sum);
+  return 'ok';
+end $$;
 --- bad
 create function transfer(p_key text, p_from int, p_to int, p_sum numeric) returns text language plpgsql as $$
 begin
@@ -279,9 +297,9 @@ p0042 \| unknown[^\n]*списано, а у нас unknown\np0137[^\n]*банк 
 
 # more | Куда копать дальше
 ::: sources
-статья | en | Implementing Stripe-like Idempotency Keys in Postgres, Brandur Leach | https://brandur.org/idempotency-keys | Лучшая статья про ключи: с таблицами, транзакциями и точками восстановления.
-статья | en | Books, an immutable double-entry accounting database service, Square | https://developer.squareup.com/blog/books-an-immutable-double-entry-accounting-database-service/ | Как двойная запись выглядит в настоящем сервисе.
-документация | en | Idempotent requests, Stripe API | https://docs.stripe.com/api/idempotent_requests | Сколько живёт ключ и что будет, если параметры другие.
-видео | ru | Архитектура платёжной системы: почти enterprise, Филипп Дельгядо | https://www.youtube.com/watch?v=wMcWo2cT7Ck | Доклад с HighLoad от человека, который такие системы строил.
-видео | ru | Как не списать деньги дважды, Тимофей Герасимов | https://www.youtube.com/watch?v=_Tv4w5EHtRw | Тринадцать минут ровно про эту главу.
+статья | англ | Implementing Stripe-like Idempotency Keys in Postgres, Brandur Leach | https://brandur.org/idempotency-keys | Лучшая статья про ключи: с таблицами, транзакциями и точками восстановления.
+статья | англ | Books, an immutable double-entry accounting database service, Square | https://developer.squareup.com/blog/books-an-immutable-double-entry-accounting-database-service/ | Как двойная запись выглядит в настоящем сервисе.
+документация | англ | Idempotent requests, Stripe API | https://docs.stripe.com/api/idempotent_requests | Сколько живёт ключ и что будет, если параметры другие.
+видео | рус | Архитектура платёжной системы: почти enterprise, Филипп Дельгядо | https://www.youtube.com/watch?v=wMcWo2cT7Ck | Доклад с HighLoad от человека, который такие системы строил.
+видео | рус | Как не списать деньги дважды, Тимофей Герасимов | https://www.youtube.com/watch?v=_Tv4w5EHtRw | Тринадцать минут ровно про эту главу.
 :::

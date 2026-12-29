@@ -4,7 +4,7 @@ min: 50
 # ask | Требования
 Строка поиска в магазине. Набрал «ко», видишь восемь популярных запросов: «кофемашина», «коляска», «кофе в зёрнах».
 
-- подсказка появляется за 100 мс, считая дорогу по сети;
+- от запроса до подсказки 100 мс, считая дорогу по сети;
 - порядок по популярности за последний месяц;
 - новое модное слово появляется в подсказках в течение часа;
 - грубость и чужие имена не показываем;
@@ -110,7 +110,7 @@ var s = new Suggest([("кофе", 500), ("кофемашина", 900), ("кол�
 T.Equal("«ко»: три самых частых, равные по алфавиту", "кофемашина, коляска, кот", Ask(s, "ко")); T.Equal("«кофе»", "кофемашина, кофе, кофе в зёрнах", Ask(s, "кофе")); T.Equal("фраза целиком", "чай", Ask(s, "чай")); T.Equal("ничего похожего", "", Ask(s, "кофф"));
 T.Equal("регистр и пробелы", "кофе в зёрнах", Ask(s, "  Кофе   В ")); T.Equal("е вместо ё", "кофе в зёрнах", Ask(s, "кофе в зер")); T.Equal("пусто", "", Ask(s, "")); T.Equal("одни пробелы", "", Ask(s, "   "));
 s = new([("Ёлка", 400), ("елка", 300), ("ель", 600)], 5); T.Equal("написания сложились", "Ёлка, ель", Ask(s, "е")); T.Equal("и найдутся с любой буквы", "Ёлка", Ask(s, "ёлк"));
-var rnd = new Random(3); var many = Enumerable.Range(0, 20_000).Select(i => (string.Concat(Enumerable.Range(0, 8).Select(_ => (char)('а' + rnd.Next(32)))), (long)rnd.Next(1_000_000))).ToList(); s = new(many, 8); var w = System.Diagnostics.Stopwatch.StartNew(); int got = 0; for (int i = 0; i < 200; i++) got += s.Find(many[i].Item1[..1]).Count; T.Equal("двести запросов по одной букве", 1600, got); T.Check("ответ не просматривает все фразы", w.ElapsedMilliseconds < 150, $"двести ответов заняли {w.ElapsedMilliseconds} мс");
+var rnd = new Random(3); var many = Enumerable.Range(0, 20_000).Select(i => (string.Concat(Enumerable.Range(0, 8).Select(_ => (char)('а' + rnd.Next(32)))), (long)rnd.Next(1_000_000))).ToList(); s = new(many, 8); var w = System.Diagnostics.Stopwatch.StartNew(); int got = 0; for (int i = 0; i < 200; i++) got += s.Find(many[i].Item1[..1]).Count; T.Equal("двести запросов по одной букве", 1600, got); T.Check("ответ не просматривает все фразы", w.ElapsedMilliseconds < 150, $"двести ответов заняли {w.ElapsedMilliseconds} мс"); w.Restart(); got = 0; for (int i = 0; i < 2000 && w.ElapsedMilliseconds < 3000; i++) got += s.Find("ъ" + many[i].Item1[..5]).Count; T.Check("чего нет, видно тоже сразу", w.ElapsedMilliseconds < 400, $"две тысячи пустых ответов заняли {w.ElapsedMilliseconds} мс и больше");
 --- bad
 public class Suggest
 {
@@ -120,6 +120,17 @@ public class Suggest
         foreach (var (p, _) in phrases.OrderByDescending(p => p.Hits)) for (int n = 1; n <= p.Length; n++) { var k = p[..n].ToLowerInvariant(); if (!ready.TryGetValue(k, out var l)) ready[k] = l = []; if (l.Count < top) l.Add(p); }
     }
     public IReadOnlyList<string> Find(string typed) => ready.GetValueOrDefault(typed.Trim().ToLowerInvariant()) ?? [];
+}
+--- bad
+public class Suggest
+{
+    readonly List<(string Key, string Show)> all; readonly int top;
+    static string Clean(string s) => string.Join(' ', s.ToLowerInvariant().Replace('ё', 'е').Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    public Suggest(IEnumerable<(string Phrase, long Hits)> phrases, int top)
+    {
+        this.top = top; all = phrases.GroupBy(p => Clean(p.Phrase)).Select(g => (g.Key, Show: g.MaxBy(p => p.Hits).Phrase, Hits: g.Sum(p => p.Hits))).OrderByDescending(p => p.Hits).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => (p.Key, p.Show)).ToList();
+    }
+    public IReadOnlyList<string> Find(string typed) { var k = Clean(typed); return k == "" ? [] : all.Where(p => p.Key.StartsWith(k, StringComparison.Ordinal)).Take(top).Select(p => p.Show).ToList(); }
 }
 --- hint
 Пройди фразы от популярных к редким и каждую положи во все её начала, пока там меньше `top`.
@@ -208,9 +219,9 @@ case Одну букву «к» набирают пятьсот раз в сек
 no | index=like | Двести тысяч строк прочитать и отсортировать, и так пятьсот раз в секунду. Полсекунды на подсказку, база занята только ею.
 no | index=goods | Под «к» подходит треть каталога. Настоящий поиск слишком хорош и слишком дорог для одной буквы.
 yes | index=ready | Ответ давно лежит готовым. Чаще всего его отдаёт CDN, до нас доходят единицы.
-case Человек быстро набрал «кроссовки»
+case Человек набрал «кроссовки» за секунду
 no | send=each | Девять запросов за секунду, восемь из них никому не нужны. На телефоне они стоят в очереди друг за другом, и последний приходит последним.
-yes | send=pause | Один-два запроса, и те по делу.
+yes | send=pause | Буквы идут чаще, чем раз в 120 мс, и запрос уходит один, в конце. Кто печатает медленно, спросит на каждой букве, но таких запросов и так немного.
 case Ответ на «ко» шёл дольше, чем ответ на «кот»
 no | late=any | Под словом «кот» стоят кофемашины. Человек нажал не туда.
 yes | late=last | Опоздавший ответ молча выбросили.
@@ -256,18 +267,18 @@ yes | fresh=hour | При сборке считаем людей, а не зап
 - Нет: в подсказках могут оказаться личные данные из чужих поисков
 > Личного в них нет, мы это обещали в требованиях. А устареть на десять минут подсказке не страшно.
 
-? С какой буквы пауза в 120 мс начинает раздражать?
-- С первой: человек привык, что ответ виден сразу, как только он нажал
-+ Ни с какой: люди печатают букву за 150–300 мс, пауза прячется внутри
-- С третьей: к этому времени он уже не печатает, а смотрит на список
-> Ждём только после последней буквы, а в середине слова запрос просто не уходит.
+? Перед запросом ждём 120 мс, а человек печатает букву за 200 мс. Сколько запросов уйдёт за слово из шести букв?
+- Один: пока человек печатает, запрос всё время откладывается
++ Шесть: пауза короче промежутка между буквами
+- Два: после первой буквы и после последней
+> Пауза отсекает только быстрые серии. Поставишь 300 мс, и запросов станет меньше, но каждая подсказка опоздает на те же 300 мс. Поэтому паузу держат короткой, а лишние запросы отдают кэшу браузера и CDN.
 :::
 
 # more | Куда копать дальше
 ::: sources
-статья | en | The Life of a Typeahead Query, Facebook | https://engineering.fb.com/2010/05/17/web/the-life-of-a-typeahead-query/ | Путь одной буквы от браузера до ответа, по миллисекундам.
-видео | ru | Проектирование поиска с автозаполнением, { между скобок } | https://www.youtube.com/watch?v=2zAAZrBAS18 | Глава из книги Алекса Сюя, разобранная вслух.
-видео | en | Design Autocomplete, Tushar Roy | https://www.youtube.com/watch?v=us0qySiUsGU | Дерево начал и как разложить его по серверам.
-документация | en | Suggesters, Elasticsearch | https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters | Готовый подсказчик: `completion` держит всё в памяти.
-документация | en | pg_trgm, PostgreSQL | https://www.postgresql.org/docs/current/pgtrgm.html | Поиск по похожести, когда в слове опечатка.
+статья | англ | The Life of a Typeahead Query, Facebook | https://engineering.fb.com/2010/05/17/web/the-life-of-a-typeahead-query/ | Путь одной буквы от браузера до ответа, по миллисекундам.
+видео | рус | Проектирование поиска с автозаполнением, { между скобок } | https://www.youtube.com/watch?v=2zAAZrBAS18 | Глава из книги Алекса Сюя, разобранная вслух.
+видео | англ | Design Autocomplete, Tushar Roy | https://www.youtube.com/watch?v=us0qySiUsGU | Дерево начал и как разложить его по серверам.
+документация | англ | Suggesters, Elasticsearch | https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters | Готовый подсказчик: `completion` держит всё в памяти.
+документация | англ | pg_trgm, PostgreSQL | https://www.postgresql.org/docs/current/pgtrgm.html | Поиск по похожести, когда в слове опечатка.
 :::

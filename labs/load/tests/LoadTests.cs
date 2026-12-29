@@ -35,6 +35,10 @@ public class LoadTests
     {
         var w = Stopwatch.StartNew(); var starts = new List<double>(); var r = await LoadTest.RunAsync(ct => { lock (starts) starts.Add(w.Elapsed.TotalSeconds); Thread.Sleep(30); return Task.FromResult(true); }, 50, S(2), S(1));
         Assert.True(starts.Max() < 2.4, $"последний запрос ушёл на {starts.Max():0.0}-й секунде вместо второй"); Assert.InRange(r.Sent, 98, 102);
+        // А теперь опаздывает сам генератор: пул потоков на полсекунды занят чужой работой.
+        ThreadPool.GetMinThreads(out int threads, out _); threads = Math.Max(threads, ThreadPool.ThreadCount);
+        var late = LoadTest.RunAsync(_ => Task.FromResult(true), 100, S(2), S(3)); await Task.Delay(300); for (int i = 0; i < threads * 2; i++) ThreadPool.QueueUserWorkItem(_ => Thread.Sleep(600));
+        var q = await late; Assert.True(q.P99 > 250, $"p99 = {q.P99:0} мс, а запросы ушли на полсекунды позже плана: люди эти полсекунды ждали");
     }
 
     [Fact(DisplayName = "5. Ошибки, исключения и зависшие запросы посчитаны, а тест закончился")]

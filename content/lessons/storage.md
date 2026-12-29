@@ -113,7 +113,7 @@ public static class Parts
 var disk = new Dictionary<string, byte[]>(); int trips = 0, asked = 0; ISet<string> Missing(IReadOnlyCollection<string> names) { trips++; asked += names.Count; return names.Where(n => !disk.ContainsKey(n)).ToHashSet(); }
 void Put(List<Part> send) { foreach (var p in send) disk[p.Name] = p.Data; }
 var file = new byte[1050]; new Random(7).NextBytes(file);
-var (recipe, send) = Parts.Plan(file, 100, Missing); T.Equal("1050 байт по сто: одиннадцать кусков", 11, recipe.Count); T.Equal("последний кусок короткий", 50, send.Last().Data.Length); T.Equal("на сервер сходили один раз", 1, trips); Put(send);
+var (recipe, send) = Parts.Plan(file, 100, Missing); T.Equal("1050 байт по сто: одиннадцать кусков", 11, recipe.Count); T.Equal("последний кусок короткий", 1, send.Count(p => p.Data.Length == 50)); T.Equal("на сервер сходили один раз", 1, trips); Put(send);
 T.Check("файл собрался обратно", Parts.Restore(recipe, n => disk[n]).SequenceEqual(file), "байты другие");
 var (again, none) = Parts.Plan(file, 100, Missing); T.Equal("тот же файл: слать нечего", 0, none.Count); T.Check("а рецепт такой же", again.SequenceEqual(recipe), "рецепт другой");
 var edited = file.ToArray(); edited[555] ^= 1; var (r2, one) = Parts.Plan(edited, 100, Missing); T.Equal("поправили байт: уходит один кусок", 1, one.Count); Put(one); T.Check("обе версии целы", Parts.Restore(r2, n => disk[n]).SequenceEqual(edited) && Parts.Restore(recipe, n => disk[n]).SequenceEqual(file), "версии перемешались");
@@ -148,7 +148,7 @@ public static class Parts
 > Буква сдвинула всё на один байт. Границы остались на прежних местах, и в каждый кусок попали чуть другие байты. Новые хеши у всех.
 :::
 
-Выход красивый: пусть границу выбирают **сами данные**. Идём по файлу, считаем число от последних нескольких десятков байт, и режем там, где оно случайно кончилось на тринадцать нулей. Сдвинулся текст, сдвинулась вместе с ним и граница.
+Выход красивый: пусть границу выбирают **сами данные**. Идём по файлу, считаем число от последних нескольких десятков байт, и режем там, где в нём случайно оказались нулями тринадцать старших бит. Сдвинулся текст, сдвинулась вместе с ним и граница.
 
 ::: run cs
 using System.Security.Cryptography;
@@ -187,6 +187,8 @@ foreach (var (title, cut) in new (string, Func<byte[], List<int>>)[] { ("по 8 
 ^по 8 КБ: кусков 129, отправить 129\nпо содержимому: кусков 1\d\d, отправить [12]$
 :::
 
+С презентацией это тоже работает. `.pptx` это ZIP, но каждый слайд и каждая картинка сжаты в нём отдельно. Изменился один слайд, остальные байты остались прежними и только сдвинулись.
+
 # scheme | Собери и сломай
 ::: design Диск для файлов
 node user 0,1 | Браузер
@@ -206,7 +208,7 @@ choice way | Как байты попадают в хранилище
 - direct | Прямо из браузера, по подписанному адресу
 choice cut | Какими кусками
 - whole | Одним запросом, протокол сам довезёт
-- big | По 8 МБ, помним, какие дошли
+- big | Примерно по 8 МБ, границы выбирают данные; помним, какие дошли
 - tiny | По 64 КБ, чтобы терять при обрыве поменьше
 choice tree | Где живут имена и папки
 - names | В именах хранилища: `отчёты/2026/май.pptx`
@@ -223,7 +225,7 @@ yes | way=direct | Через сервис прошли только подпи�
 case Файл на 10 ГБ
 no | cut=tiny | Сто шестьдесят тысяч кусков, запросов и строк в базе. Дорога на каждый дольше, чем сама отправка.
 yes | cut=big | Тысяча двести пятьдесят кусков, по четыре сразу.
-yes | cut=whole | Один запрос. Если, конечно, он дойдёт.
+no | cut=whole | Хранилище откажет: одним запросом S3 берёт не больше 5 ГБ. Остальное только частями.
 case Переименовали папку, в ней пять тысяч файлов
 no | tree=names | В хранилище папок нет, есть длинные имена. Переименовать значит скопировать пять тысяч файлов и удалить старые.
 yes | tree=db | Изменилась одна строка: имя папки. Куски о ней и не знали.
@@ -286,9 +288,9 @@ yes | done=check | Хеш не сошёлся, попросили этот ку�
 
 # more | Куда копать дальше
 ::: sources
-статья | en | Streaming File Synchronization, Dropbox | https://dropbox.tech/infrastructure/streaming-file-synchronization | Как куски начинают скачиваться раньше, чем файл догрузился.
-статья | en | Design a File Storage Service Like Dropbox, Hello Interview | https://www.hellointerview.com/learn/system-design/problem-breakdowns/dropbox | Тот же разбор по уровням.
-видео | ru | Проектируем Dropbox, NowInterview | https://www.youtube.com/watch?v=Zw5A33rTlL0 | Час у доски на русском.
-документация | en | Multipart upload, Amazon S3 | https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html | Пределы, правила уборки брошенных загрузок, проверка целостности.
-инструмент | en | tus, протокол докачки | https://tus.io/protocols/resumable-upload | Открытый протокол и готовые клиенты, в том числе сервер для .NET.
+статья | англ | Streaming File Synchronization, Dropbox | https://dropbox.tech/infrastructure/streaming-file-synchronization | Как куски начинают скачиваться раньше, чем файл догрузился.
+статья | англ | Design a File Storage Service Like Dropbox, Hello Interview | https://www.hellointerview.com/learn/system-design/problem-breakdowns/dropbox | Тот же разбор по уровням.
+видео | рус | Проектируем Dropbox, NowInterview | https://www.youtube.com/watch?v=Zw5A33rTlL0 | Час у доски на русском.
+документация | англ | Multipart upload, Amazon S3 | https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html | Пределы, правила уборки брошенных загрузок, проверка целостности.
+инструмент | англ | tus, протокол докачки | https://tus.io/protocols/resumable-upload | Открытый протокол и готовые клиенты, в том числе сервер для .NET.
 :::

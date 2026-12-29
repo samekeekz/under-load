@@ -25,7 +25,7 @@ min: 50
 ::: q
 ? Десять подов за обычным Service, клиент один, протокол gRPC. Сколько подов работает?
 = 1
-> Соединение одно. Лечат двумя способами: ставят перед подами балансировщик L7 или учат клиента самого держать соединения со всеми подами. В .NET для второго есть `Grpc.Net.Client` с адресом `dns:///` и правилом `RoundRobinConfig`.
+> Соединение одно. Лечат двумя способами: ставят перед подами балансировщик L7 или учат клиента самого держать соединения со всеми подами. В .NET для второго есть `Grpc.Net.Client` с адресом `dns:///` и правилом `RoundRobinConfig`. Но обычный Service прячет поды за одним адресом, поэтому ему ставят `clusterIP: None` (headless): тогда DNS отдаёт адреса всех подов. И задай `DnsResolverFactory(refreshInterval: …)`, иначе о новых подах клиент узнает только при обрыве связи.
 :::
 
 Похожая беда живёт в обычном `HttpClient`.
@@ -82,7 +82,7 @@ builder.Services.AddSingleton(new HttpClient(new SocketsHttpHandler
 
 ```json
 "HealthCheck": {
-  "Active": { "Enabled": true, "Interval": "00:00:05", "Timeout": "00:00:02", "Path": "/ready" },
+  "Active": { "Enabled": true, "Policy": "ConsecutiveFailures", "Interval": "00:00:05", "Timeout": "00:00:02", "Path": "/ready" },
   "Passive": { "Enabled": true, "Policy": "FiveInRow", "ReactivationPeriod": "00:00:30" }
 }
 ```

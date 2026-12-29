@@ -135,6 +135,7 @@ c.Add("Аня", "лайки"); T.Equal("после сводки идёт нов�
 c.Add("Аня", "лайки"); T.Equal("потом снова сразу", "Аня/лайки×1", Log());
 var many = new Calm(TimeSpan.FromMinutes(10), clock, Send); await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => { for (int i = 0; i < 500; i++) many.Add("Вера", "лайки"); }))); clock.Move(601); many.Tick(); T.Equal("четыре тысячи событий из восьми потоков", "Вера/лайки×1 Вера/лайки×3999", Log());
 var gate = new ManualResetEventSlim(); var slow = new Calm(TimeSpan.FromMinutes(10), clock, (who, _, _) => { if (who == "долгий") gate.Wait(4000); }); var stuck = Task.Run(() => slow.Add("долгий", "т")); await Task.Delay(100); var quick = Task.Run(() => slow.Add("быстрый", "т")); bool free = await Task.WhenAny(quick, Task.Delay(1500)) == quick; gate.Set(); await stuck; T.Check("долгая отправка не держит остальных", free, "пока один пуш отправлялся, другой человек стоял за замком");
+var gate2 = new ManualResetEventSlim(); bool block = false; var sum = new Calm(TimeSpan.FromMinutes(10), clock, (who, _, _) => { if (block && who == "долгий") gate2.Wait(4000); }); sum.Add("долгий", "т"); sum.Add("долгий", "т"); block = true; clock.Move(601); var tick = Task.Run(sum.Tick); await Task.Delay(100); var other = Task.Run(() => sum.Add("быстрый", "т")); bool open2 = await Task.WhenAny(other, Task.Delay(1500)) == other; gate2.Set(); await tick; T.Check("и долгая сводка из Tick тоже", open2, "Tick отправлял под замком, и новое событие ждало");
 class Hands : TimeProvider { DateTimeOffset now = new(2026, 12, 30, 12, 0, 0, TimeSpan.Zero); public override DateTimeOffset GetUtcNow() => now; public void Move(double s) => now += TimeSpan.FromSeconds(s); }
 --- bad
 public class Calm(TimeSpan window, TimeProvider clock, Action<string, string, int> send)
@@ -163,6 +164,33 @@ public class Calm(TimeSpan window, TimeProvider clock, Action<string, string, in
     }
     public void Tick() { foreach (var (k, w) in open) if (clock.GetUtcNow() >= w.Until) { open[k] = (clock.GetUtcNow() + window, 0); if (w.Count > 0) send(k.Item1, k.Item2, w.Count); } }
 }
+--- bad
+public class Calm(TimeSpan window, TimeProvider clock, Action<string, string, int> send)
+{
+    readonly Dictionary<(string User, string Topic), (DateTimeOffset Until, int Count)> open = [];
+    public int Open { get { lock (open) return open.Count; } }
+    public void Add(string user, string topic)
+    {
+        lock (open)
+        {
+            if (open.TryGetValue((user, topic), out var w)) { open[(user, topic)] = (w.Until, w.Count + 1); return; }
+            open[(user, topic)] = (clock.GetUtcNow() + window, 0);
+        }
+        send(user, topic, 1);
+    }
+    public void Tick()
+    {
+        var now = clock.GetUtcNow();
+        lock (open)
+            foreach (var (key, w) in open.ToList())
+            {
+                if (now < w.Until) continue;
+                if (w.Count == 0) { open.Remove(key); continue; }
+                open[key] = (now + window, 0);
+                send(key.User, key.Topic, w.Count);   // под замком
+            }
+    }
+}
 --- hint
 На каждую пару «человек, тема» храни, когда кончится окно и сколько накопилось.
 --- hint
@@ -176,12 +204,12 @@ node make 1,1 | Сборщик | кому и что
 node sent 1,2 | Postgres | что отправлено
 node prefs 1,0 | Настройки | отписки, ночь
 node one 2,1 | Очередь | на всех | queue=one
-node hot 2,0 | Срочные | коды | queue=kinds
+node hot 2,2 | Срочные | коды | queue=kinds
 node warm 2,1 | Обычные | заказы | queue=kinds
-node cold 2,2 | Рассылки | скидки | queue=kinds
-node sms 3,0 | SMS | 100 в секунду
+node cold 2,0 | Рассылки | скидки | queue=kinds
+node sms 3,2 | SMS | 100 в секунду
 node push 3,1 | Пуши
-node mail 3,2 | Почта
+node mail 3,0 | Почта
 wire app ~> make | события
 wire make > sent
 wire make > prefs | | check=early
@@ -196,7 +224,7 @@ wire hot > sms | | queue=kinds
 wire warm > push | | queue=kinds
 wire cold > mail | | queue=kinds
 wire one > prefs | | check=late, queue=one
-wire hot > prefs | | check=late, queue=kinds
+wire cold > prefs | | check=late, queue=kinds
 choice queue | Сколько очередей
 - one | Одна общая: кто раньше встал, тот раньше ушёл
 - kinds | Своя для кодов, для заказов и для рассылок
@@ -275,9 +303,9 @@ yes | down=other | Тридцать секунд попыток, предохр�
 
 # more | Куда копать дальше
 ::: sources
-видео | ru | Проектируем систему уведомлений, Матвей Попов | https://www.youtube.com/watch?v=NdWt_Y9eh-c | Час у доски на русском.
-видео | en | Design a Scalable Notification System, Irtiza Hafiz | https://www.youtube.com/watch?v=OP-qawt-A3Y | Понятная схема и разговор о пределах поставщиков.
-документация | en | Sending notification requests to APNs, Apple | https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns | Найди `apns-collapse-id`: телефон сам заменит старый пуш новым.
-документация | en | Best practices when sending FCM messages at scale | https://firebase.google.com/docs/cloud-messaging/scale-fcm | Почему нельзя выпалить миллион пушей ровно в 12:00.
-статья | en | Designing robust and predictable APIs with idempotency, Stripe | https://stripe.com/blog/idempotency | Как устроен хороший поставщик, который узнаёт повтор по ключу.
+видео | рус | Проектируем систему уведомлений, Матвей Попов | https://www.youtube.com/watch?v=NdWt_Y9eh-c | Час у доски на русском.
+видео | англ | Design a Scalable Notification System, Irtiza Hafiz | https://www.youtube.com/watch?v=OP-qawt-A3Y | Понятная схема и разговор о пределах поставщиков.
+документация | англ | Sending notification requests to APNs, Apple | https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns | Найди `apns-collapse-id`: телефон сам заменит старый пуш новым.
+документация | англ | Best practices when sending FCM messages at scale | https://firebase.google.com/docs/cloud-messaging/scale-fcm | Почему нельзя выпалить миллион пушей ровно в 12:00.
+статья | англ | Designing robust and predictable APIs with idempotency, Stripe | https://stripe.com/blog/idempotency | Как устроен хороший поставщик, который узнаёт повтор по ключу.
 :::

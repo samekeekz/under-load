@@ -6,7 +6,7 @@ min: 50
 
 - двадцать серверов, в пик 200 000 запросов в секунду, миллион клиентов;
 - проверка добавляет к запросу не больше миллисекунды, в том числе на 99-м перцентиле;
-- ошибиться на несколько процентов можно, отказать честному клиенту нельзя;
+- пропустить лишние десять процентов можно, отказать раньше договора нельзя;
 - сломался ограничитель, API продолжает работать и **остаётся защищённым**.
 
 ::: q
@@ -111,7 +111,7 @@ var one = new Pocket(shop.Take, 10, clock); T.Equal("предел 100, прос�
 T.Equal("другой клиент считается отдельно", 100, Pass(one, "б", 200));
 clock.Move(60); T.Equal("новая минута, новые сто", 100, Pass(one, "а", 300));
 shop = new(100); var left = new Pocket(shop.Take, 10, clock); var right = new Pocket(shop.Take, 10, clock); int both = 0; for (int i = 0; i < 300; i++) both += (left.TryAcquire("а") ? 1 : 0) + (right.TryAcquire("а") ? 1 : 0); T.Equal("два сервера на один кошелёк", 100, both);
-shop = new(25); var small = new Pocket(shop.Take, 10, clock); T.Equal("предел не делится на пачку", 25, Pass(small, "а", 100));
+shop = new(25); var small = new Pocket(shop.Take, 10, clock); T.Equal("предел не делится на пачку", 25, Pass(small, "а", 100)); T.Equal("дали меньше, чем просили: четвёртый раз не спрашиваем", 3, shop.Trips);
 shop = new(100); var burn = new Pocket(shop.Take, 10, clock); Pass(burn, "а", 1); clock.Move(60); shop.Limit = 0; T.Equal("разрешения прошлой минуты сгорели", 0, Pass(burn, "а", 20));
 shop = new(100); var busy = new Pocket(shop.Take, 10, clock); int sum = 0; await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => Interlocked.Add(ref sum, Pass(busy, "а", 500))))); T.Equal("восемь потоков сразу", 100, sum); T.Check("и походов всё ещё не больше 11", shop.Trips <= 11, $"походов: {shop.Trips}");
 var gate = new ManualResetEventSlim(); var slow = new Pocket((who, m, n) => { if (who == "медленный") gate.Wait(4000); return n; }, 10, clock); var stuck = Task.Run(() => slow.TryAcquire("медленный")); await Task.Delay(100); var quick = Task.Run(() => slow.TryAcquire("быстрый")); bool free = await Task.WhenAny(quick, Task.Delay(1500)) == quick; gate.Set(); await stuck; T.Check("чужое ожидание не мешает", free, "пока один клиент ждал хранилище, другой стоял вместе с ним: замок один на всех");
@@ -143,6 +143,24 @@ public class Pocket(Func<string, long, int, int> take, int portion, TimeProvider
         lock (purse)
         {
             if (purse.Left == 0 && !purse.Closed) { purse.Left = take(client, clock.GetUtcNow().ToUnixTimeSeconds() / 60, portion); purse.Closed = purse.Left < portion; }
+            if (purse.Left == 0) return false;
+            purse.Left--; return true;
+        }
+    }
+}
+--- bad
+public class Pocket(Func<string, long, int, int> take, int portion, TimeProvider clock)
+{
+    class Purse { public long Minute; public int Left; public bool Closed; }
+    readonly ConcurrentDictionary<string, Purse> purses = new();
+    public bool TryAcquire(string client)
+    {
+        var purse = purses.GetOrAdd(client, _ => new());
+        lock (purse)
+        {
+            long minute = clock.GetUtcNow().ToUnixTimeSeconds() / 60;
+            if (purse.Minute != minute) (purse.Minute, purse.Left, purse.Closed) = (minute, 0, false);
+            if (purse.Left == 0 && !purse.Closed) { purse.Left = take(client, minute, portion); purse.Closed = purse.Left == 0; }
             if (purse.Left == 0) return false;
             purse.Left--; return true;
         }
@@ -195,7 +213,7 @@ yes | * | Счёт общий: неважно, на какие серверы о
 case Пик, 200 000 запросов в секунду
 no | count=redis | Двести тысяч походов в сеть. Узел Redis упёрся в ядро, хвост задержки вырос до десятков миллисекунд у всех сразу.
 yes | count=local | Считаем в памяти, сеть не нужна.
-yes | count=pocket | Походов в десятки раз меньше, остальное берётся из кармана за микросекунды.
+yes | count=pocket | Походов в разы меньше, остальное берётся из кармана за микросекунды.
 case Миллион клиентов, у каждого предел тысяча
 no | algo=log | Шестьдесят гигабайт меток времени ради одного сравнения.
 yes | * | По паре чисел на клиента: сотня мегабайт.
@@ -204,13 +222,14 @@ no | algo=fixed | Минута новая, счётчик новый. За дв�
 yes | algo=log | Журнал помнит последние шестьдесят секунд, где бы они ни начались.
 yes | algo=two | В 12:00:00 прошлая минута ещё весит почти целиком: вторая тысяча не пройдёт.
 case Redis лёг на десять минут, а у клиента цикл с ошибкой
+yes | count=local | Счёт и так лежал в памяти каждого сервера. Redis здесь ни при чём.
 no | down=open | Защита исчезла вместе с Redis. Один клиент шлёт пятьдесят тысяч в секунду, и API ложится следом.
 no | down=closed | Вспомогательная деталь выключила весь API. Клиенты без всякой вины получают отказ.
 yes | down=own | Счёт стал грубым: кому-то достанется меньше, кому-то больше. Но цикл с ошибкой упрётся в стену, а остальные работают.
 case Команда выкатила новый сервис и забыла про ограничитель
 no | place=lib | Он стоит открытый. Узнаете, когда его положат.
 yes | place=gate | Мимо gateway дороги нет, новый сервис защищён с первой минуты.
-> Точность оказалась покупкой. Полная точность стоит похода в сеть на каждый запрос, и она здесь никому не нужна: договор переживёт пару процентов.
+> Точность оказалась покупкой. Полная точность стоит похода в сеть на каждый запрос, и она здесь никому не нужна: договор переживёт несколько лишних процентов.
 :::
 
 ::: explain
@@ -218,9 +237,9 @@ yes | place=gate | Мимо gateway дороги нет, новый сервис
 * разрешения выдают серверам пачками, часть лежит в карманах других серверов
 * зачем так: иначе каждый запрос стоил бы похода в Redis
 * пачку можно уменьшать, когда предел близко
-* выдавать предел с запасом: в договоре 1 000, внутри 1 050
+* выдавать предел с запасом: в договоре 1 000, внутри 1 100
 * отказ должен говорить, когда прийти снова
-> Разрешения разложены по серверам пачками, и сорок штук остались в карманах тех серверов, куда вы больше не попали. Так мы не тратим на каждую проверку поход в сеть. Ошибка в вашу пользу или против вас это наш выбор, и против клиента ошибаться нельзя. Поэтому внутри предел поставим 1 050, а пачку уменьшим, когда остаётся меньше пятой части. В ответе 429 уже есть `Retry-After`: через столько секунд откроется новое окно.
+> Разрешения разложены по серверам пачками, и сорок штук остались в карманах тех серверов, куда вы больше не попали. Так мы не тратим на каждую проверку поход в сеть. Ошибка в вашу пользу или против вас это наш выбор, и против клиента ошибаться нельзя. Поэтому пачку уменьшим до пяти: в чужих карманах застрянет не больше 19 × 5 = 95. А внутри предел поставим 1 100, и этих девяноста пяти вам хватит с запасом. В ответе 429 уже есть `Retry-After`: через столько секунд откроется новое окно.
 :::
 
 # quiz | Квиз
@@ -258,9 +277,9 @@ yes | place=gate | Мимо gateway дороги нет, новый сервис
 
 # more | Куда копать дальше
 ::: sources
-статья | en | How we built rate limiting capable of scaling to millions of domains, Cloudflare | https://blog.cloudflare.com/counting-things-a-lot-of-different-things/ | Откуда взялся способ с двумя счётчиками и как измерили его ошибку.
-статья | en | Scaling your API with rate limiters, Stripe | https://stripe.com/blog/rate-limiters | Четыре разных ограничителя и зачем нужен каждый.
-видео | en | Design a Distributed Rate Limiter, Hello Interview | https://www.youtube.com/watch?v=MIJFyUPG4Z4 | Разбор на час, с вопросами собеседника.
-видео | ru | Проектирование системы ограничения скорости, ByteByteGo | https://www.youtube.com/watch?v=YXkOdWBwqaA | Восемь минут, есть русская дорожка.
-документация | ru | Ограничение частоты в ASP.NET Core | https://learn.microsoft.com/ru-ru/aspnet/core/performance/rate-limit | Готовые ограничители и их настройки.
+статья | англ | How we built rate limiting capable of scaling to millions of domains, Cloudflare | https://blog.cloudflare.com/counting-things-a-lot-of-different-things/ | Откуда взялся способ с двумя счётчиками и как измерили его ошибку.
+статья | англ | Scaling your API with rate limiters, Stripe | https://stripe.com/blog/rate-limiters | Четыре разных ограничителя и зачем нужен каждый.
+видео | англ | Design a Distributed Rate Limiter, Hello Interview | https://www.youtube.com/watch?v=MIJFyUPG4Z4 | Разбор на час, с вопросами собеседника.
+видео | рус | Проектирование системы ограничения скорости, ByteByteGo | https://www.youtube.com/watch?v=YXkOdWBwqaA | Восемь минут, есть русская дорожка.
+документация | рус | Ограничение частоты в ASP.NET Core | https://learn.microsoft.com/ru-ru/aspnet/core/performance/rate-limit | Готовые ограничители и их настройки.
 :::

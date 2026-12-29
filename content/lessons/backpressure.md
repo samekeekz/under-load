@@ -5,10 +5,10 @@ min: 55
 Старт продаж. Магазин успевает 1 000 запросов в секунду, а приходит 1 200. «Перебор всего 20 %, поставим в очередь, людей не обидим». Через полминуты процессор занят целиком, ошибок в журнале нет, а билетов не купил никто.
 
 ::: q
-? Лишние 200 в секунду встают в очередь. Человек ждёт секунду и уходит. Через сколько секунд опоздают **все** ответы?
+? Лишние 200 в секунду встают в очередь. Человек ждёт секунду и уходит. Начиная с какой секунды опоздает **каждый**, кто пришёл?
 = 5 ±0.5
 * Сколько запросов должно стоять впереди, чтобы ждать пришлось секунду?
-> Секунда ожидания это тысяча запросов впереди. По двести в секунду набегает за пять секунд. Дальше сервер честно работает для тех, кто уже ушёл.
+> Секунда ожидания это тысяча запросов впереди. По двести в секунду набегает за пять секунд. Секунду сервер ещё доделывает тех, кто успел, а дальше честно работает для тех, кто уже ушёл.
 :::
 
 Это место, где интуиция подводит: сервер не стал медленнее. Он по-прежнему делает тысячу дел в секунду. Просто все они уже никому не нужны.
@@ -63,7 +63,7 @@ builder.Services.AddRateLimiter(o =>
 app.UseRateLimiter();   // раньше входа, раньше всего тяжёлого
 ```
 
-Две переборки: афиша не займёт места, оставленные покупкам. `RejectionStatusCode` стоит задать самому: `429` говорит «ты шлёшь слишком много», `503` говорит «мне сейчас плохо, приходи позже».
+Две переборки: афиша не займёт места, оставленные покупкам. `503` стоит по умолчанию и говорит «мне сейчас плохо, приходи позже», здесь он и нужен. `429` ставят для пределов на человека: «ты шлёшь слишком много».
 
 ::: q
 ? Очередь у покупок 60, а у остального 0. Почему не поставить обеим по тысяче, «чтобы реже отказывать»?
@@ -157,7 +157,7 @@ clock.Move(150); a = New(); a.TryEnter(); a.Exit(fast, false); T.Equal("быст
 a = New(3); for (int i = 0; i < 50; i++) { clock.Move(150); a.TryEnter(); a.Exit(slow, true); } T.Equal("ниже минимума не падает", 2, a.Limit); a = New(98, 2, 100); for (int i = 0; i < 20; i++) Drain(a, Fill(a), fast); T.Equal("выше максимума не растёт", 100, a.Limit);
 int Live(AdaptiveLimit l, int can, int steps) { for (int i = 0; i < steps; i++) { clock.Move(10); int n = Fill(l); Drain(l, n, n <= can ? fast : slow); } return l.Limit; }
 a = New(); int found = Live(a, 40, 3000); T.Check("сервер тянет 40 разом: предел нашёл это сам", found is >= 32 and <= 44, $"остановился на {found}"); found = Live(a, 8, 3000); T.Check("сервер ослаб до 8: предел опустился следом", found is >= 6 and <= 11, $"остановился на {found}");
-a = New(50); int peak = 0, now = 0; await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => { for (int i = 0; i < 20_000; i++) if (a.TryEnter()) { int n = Interlocked.Increment(ref now); for (int s = peak; n > s; s = peak) Interlocked.CompareExchange(ref peak, n, s); Interlocked.Decrement(ref now); a.Exit(fast, false); } }))); T.Equal("после толкотни в восемь потоков место свободно целиком", a.Limit, Fill(a));
+a = New(3, 3, 3); int peak = 0, now = 0; await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => { for (int i = 0; i < 20_000; i++) if (a.TryEnter()) { int n = Interlocked.Increment(ref now); for (int s = peak; n > s; s = peak) Interlocked.CompareExchange(ref peak, n, s); Thread.SpinWait(20); Interlocked.Decrement(ref now); a.Exit(fast, false); } }))); T.Check("предел три, и в восемь потоков внутри не больше трёх", peak <= 3, $"было {peak} сразу"); T.Equal("после толкотни в восемь потоков место свободно целиком", a.Limit, Fill(a));
 class Hands : TimeProvider { DateTimeOffset now = new(2026, 12, 29, 12, 0, 0, TimeSpan.Zero); public override DateTimeOffset GetUtcNow() => now; public void Move(double ms) => now += TimeSpan.FromMilliseconds(ms); }
 --- bad
 public class AdaptiveLimit(double start, double min, double max, TimeSpan target, TimeProvider clock)
@@ -174,6 +174,14 @@ public class AdaptiveLimit(double start, double min, double max, TimeSpan target
     public int Limit { get { lock (gate) return (int)limit; } }
     public bool TryEnter() { lock (gate) { if (inside >= (int)limit) return false; inside++; return true; } }
     public void Exit(TimeSpan took, bool ok) { lock (gate) { inside--; if (ok && took <= target) { limit = Math.Min(max, limit + 1 / limit); return; } var now = clock.GetUtcNow(); if (now - cutAt < target) return; cutAt = now; limit = Math.Max(min, limit * 0.9); } }
+}
+--- bad
+public class AdaptiveLimit(double start, double min, double max, TimeSpan target, TimeProvider clock)
+{
+    readonly Lock gate = new(); double limit = start; int inside; DateTimeOffset cutAt = DateTimeOffset.MinValue;
+    public int Limit { get { lock (gate) return (int)limit; } }
+    public bool TryEnter() { if (Volatile.Read(ref inside) >= Limit) return false; Interlocked.Increment(ref inside); return true; }
+    public void Exit(TimeSpan took, bool ok) { lock (gate) { bool needed = inside >= limit / 2; Interlocked.Decrement(ref inside); if (ok && took <= target) { if (needed) limit = Math.Min(max, limit + 1 / limit); return; } var now = clock.GetUtcNow(); if (now - cutAt < target) return; cutAt = now; limit = Math.Max(min, limit * 0.9); } }
 }
 --- hint
 Три поля под одним замком: предел дробным числом, сколько внутри и когда снижали в последний раз.
@@ -216,6 +224,8 @@ async Task SaveAsync()          // пишет в базу
 @ 11 | убывает | никто
 Отчёт закончился. Накопленное разобрали.
 :::
+
+Kafka ждёт, но с двумя условиями. Не звал `Consume` дольше пяти минут, и тебя исключат из группы: на долгую остановку ставят `Pause` и продолжают звать `Consume`, сообщений он не принесёт. А смещение отмечай после записи в базу: `EnableAutoOffsetStore = false`, потом `StoreOffset`. Иначе при падении пропадут заказы, которые лежали в канале. Почему так, есть в главах [Группы и ребаланс](#/lesson/consumer) и [Доставка](#/lesson/delivery).
 
 Правило короткое: **у каждой очереди есть предел, и у каждого предела есть ответ на вопрос «что, если полна?»** Ответов три: подождать, отказать, выбросить старое.
 
@@ -310,11 +320,11 @@ async Task SaveAsync()          // пишет в базу
 
 # more | Куда копать дальше
 ::: sources
-статья | ru | Сброс нагрузки во избежание перегрузок, Amazon | https://aws.amazon.com/ru/builders-library/using-load-shedding-to-avoid-overload/ | Почему полезная работа падает раньше, чем сервер. Рассказ инженера Amazon, на русском.
-книга | en | Handling Overload, глава SRE Book | https://sre.google/sre-book/handling-overload/ | Четыре уровня важности запроса у Google и отказ на стороне клиента.
-статья | en | Fail at Scale, Бен Маурер, Facebook | https://queue.acm.org/detail.cfm?id=2839461 | Очередь, которая под нагрузкой сама начинает брать последних.
-видео | en | Stop Rate Limiting! Capacity Management Done Right | https://www.youtube.com/watch?v=m64SWl9bfvk | 42 минуты о том, почему считать надо одновременные запросы, а не запросы в секунду.
-видео | en | Metastable Failures in the Wild, OSDI | https://www.youtube.com/watch?v=8iMlUcmyHAc | Перегрузка ушла, а сервис лежит. Разбор настоящих аварий за 15 минут.
-инструмент | en | Netflix concurrency-limits | https://github.com/Netflix/concurrency-limits | Предел, который подстраивается сам. Сравни алгоритмы со своим.
-документация | ru | Ограничение скорости в ASP.NET Core | https://learn.microsoft.com/ru-ru/aspnet/core/performance/rate-limit | `AddConcurrencyLimiter`, очереди, разбиение на части.
+статья | рус | Сброс нагрузки во избежание перегрузок, Amazon | https://aws.amazon.com/ru/builders-library/using-load-shedding-to-avoid-overload/ | Почему полезная работа падает раньше, чем сервер. Рассказ инженера Amazon, на русском.
+книга | англ | Handling Overload, глава SRE Book | https://sre.google/sre-book/handling-overload/ | Четыре уровня важности запроса у Google и отказ на стороне клиента.
+статья | англ | Fail at Scale, Бен Маурер, Facebook | https://queue.acm.org/detail.cfm?id=2839461 | Очередь, которая под нагрузкой сама начинает брать последних.
+видео | англ | Stop Rate Limiting! Capacity Management Done Right | https://www.youtube.com/watch?v=m64SWl9bfvk | 42 минуты о том, почему считать надо одновременные запросы, а не запросы в секунду.
+видео | англ | Metastable Failures in the Wild, OSDI | https://www.youtube.com/watch?v=8iMlUcmyHAc | Перегрузка ушла, а сервис лежит. Разбор настоящих аварий за 15 минут.
+инструмент | англ | Netflix concurrency-limits | https://github.com/Netflix/concurrency-limits | Предел, который подстраивается сам. Сравни алгоритмы со своим.
+документация | рус | Ограничение скорости в ASP.NET Core | https://learn.microsoft.com/ru-ru/aspnet/core/performance/rate-limit | `AddConcurrencyLimiter`, очереди, разбиение на части.
 :::

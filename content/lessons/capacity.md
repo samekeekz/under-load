@@ -113,6 +113,7 @@ string Show(Plan p) => $"серверов {p.Servers}, стена: {p.Wall ?? "�
 T.Equal("один ресурс: 800 в секунду на сервер, нужно 1 500", "серверов 3, стена: нет", Show(Capacity.Estimate(200, [cpu], 1500)));
 T.Equal("пул теснее процессора: 700 на сервер", "серверов 4, стена: нет", Show(Capacity.Estimate(200, [cpu, pool], 2050)));
 T.Equal("ровно втрое больше одного сервера", "серверов 4, стена: нет", Show(Capacity.Estimate(200, [cpu, pool], 2100)));
+T.Equal("ровно вчетверо, но у дробей вырос хвост", "серверов 5, стена: нет", Show(Capacity.Estimate(300, [pool], 3600, 0.6)));
 T.Equal("маленькая нагрузка: один работает, один запасной", "серверов 2, стена: нет", Show(Capacity.Estimate(200, [cpu, pool, db], 50)));
 T.Equal("база пока выносит", "серверов 5, стена: нет", Show(Capacity.Estimate(200, [cpu, pool, db], 2200)));
 T.Equal("а пятницу уже нет", "серверов 19, стена: ядра базы", Show(Capacity.Estimate(200, [cpu, pool, db, disk], 12_000)));
@@ -142,6 +143,19 @@ public static class Capacity
         double Limit(Resource r) => r.Busy == 0 ? double.PositiveInfinity : r.Units / (r.Busy / measured);
         double one = resources.Where(r => !r.Shared).Select(Limit).DefaultIfEmpty(double.PositiveInfinity).Min(); var wall = resources.FirstOrDefault(r => r.Shared && Limit(r) < need);
         return new(Math.Max(1, (int)Math.Ceiling(need / one - 1e-9)) + 1, wall?.Name);
+    }
+}
+--- bad
+public record Resource(string Name, double Units, double Busy, bool Shared = false);
+public record Plan(int Servers, string? Wall);
+public static class Capacity
+{
+    public static Plan Estimate(double measured, List<Resource> resources, double need, double fill = 0.7)
+    {
+        double Limit(Resource r) => r.Busy == 0 ? double.PositiveInfinity : fill * r.Units / (r.Busy / measured);
+        double one = resources.Where(r => !r.Shared).Select(Limit).DefaultIfEmpty(double.PositiveInfinity).Min();
+        var wall = resources.Where(r => r.Shared).MinBy(Limit);
+        return new(Math.Max(1, (int)Math.Ceiling(need / one)) + 1, wall is not null && Limit(wall) < need ? wall.Name : null);
     }
 }
 --- hint
@@ -317,12 +331,12 @@ var scenario = Scenario.Create("афиша", async context =>
 
 # more | Куда копать дальше
 ::: sources
-инструмент | en | Napkin Math | https://github.com/sirupsen/napkin-math | Сколько занимает прочитать, сходить, сжать. Таблица и программа, чтобы замерить у себя.
-статья | en | The USE Method, Брендан Грегг | https://www.brendangregg.com/usemethod.html | Для каждого ресурса три вопроса: загрузка, очередь, ошибки. Так ищут самый тесный.
-книга | en | Non-Abstract Large System Design, глава SRE Workbook | https://sre.google/workbook/non-abstract-design/ | Google считает систему на салфетке по шагам, от одного сервера до сотен.
-документация | en | Виды нагрузки в NBomber | https://nbomber.com/docs/nbomber/load-simulation | Открытая и закрытая нагрузка в инструменте для .NET.
-документация | en | Постоянный поток запросов в k6 | https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/ | То же самое в k6, если тест пишут не на C#.
-статья | en | Universal Scalability Law, Нил Гюнтер | https://www.perfdynamics.com/Manifesto/USLscalability.html | Откуда берётся горб: почему с какого-то числа серверов становится хуже.
-видео | ru | Теория и практика нагрузочного тестирования, Алексей Рагозин | https://www.youtube.com/watch?v=KxlbwLVrujU | 45 минут о том, как не обмануть себя результатом.
-видео | ru | Открытая и закрытая модели нагрузки: Gatling, k6 и Locust | https://www.youtube.com/watch?v=g7kGQX-4W1I | Полтора часа практики на трёх инструментах.
+инструмент | англ | Napkin Math | https://github.com/sirupsen/napkin-math | Сколько занимает прочитать, сходить, сжать. Таблица и программа, чтобы замерить у себя.
+статья | англ | The USE Method, Брендан Грегг | https://www.brendangregg.com/usemethod.html | Для каждого ресурса три вопроса: загрузка, очередь, ошибки. Так ищут самый тесный.
+книга | англ | Non-Abstract Large System Design, глава SRE Workbook | https://sre.google/workbook/non-abstract-design/ | Google считает систему на салфетке по шагам, от одного сервера до сотен.
+документация | англ | Виды нагрузки в NBomber | https://nbomber.com/docs/nbomber/load-simulation | Открытая и закрытая нагрузка в инструменте для .NET.
+документация | англ | Постоянный поток запросов в k6 | https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/ | То же самое в k6, если тест пишут не на C#.
+статья | англ | Universal Scalability Law, Нил Гюнтер | https://www.perfdynamics.com/Manifesto/USLscalability.html | Откуда берётся горб: почему с какого-то числа серверов становится хуже.
+видео | рус | Теория и практика нагрузочного тестирования, Алексей Рагозин | https://www.youtube.com/watch?v=KxlbwLVrujU | 45 минут о том, как не обмануть себя результатом.
+видео | рус | Открытая и закрытая модели нагрузки: Gatling, k6 и Locust | https://www.youtube.com/watch?v=g7kGQX-4W1I | Полтора часа практики на трёх инструментах.
 :::

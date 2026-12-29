@@ -89,13 +89,13 @@ wait for lsn '0/304C230' with (timeout '100ms', no_throw);   -- success или t
 - `Wrote(session, "0/304C230")` запоминает метку записи. Слева от черты старшие 32 бита, справа младшие, всё в шестнадцатеричном виде.
 - `Read(session)` возвращает имя копии, которая уже дошла до метки. Подходят несколько: по очереди. Не подходит ни одна: `"главный"`.
 - Копия с `Lsn = null` не отвечает.
-- Человек не должен прыгать назад во времени, даже если он только читал. Поэтому после чтения с копии метка сдвигается до её места.
+- Человек не должен прыгать назад во времени, даже если он только читал. Поэтому после любого чтения метка сдвигается до места того, кто ответил. Место главного вернёт `main()`: он ушёл дальше всех.
 - Метка никогда не уменьшается.
 --- start
 public class Copy(string name) { public string Name => name; public ulong? Lsn { get; set; } }
 public class Session { public ulong Seen { get; set; } }
 
-public class Router(Copy[] copies)
+public class Router(Copy[] copies, Func<ulong> main)
 {
     int turn;
 
@@ -107,7 +107,7 @@ public class Router(Copy[] copies)
 public class Copy(string name) { public string Name => name; public ulong? Lsn { get; set; } }
 public class Session { public ulong Seen { get; set; } }
 
-public class Router(Copy[] copies)
+public class Router(Copy[] copies, Func<ulong> main)
 {
     int turn;
 
@@ -128,21 +128,31 @@ public class Router(Copy[] copies)
             session.Seen = at;
             return copy.Name;
         }
+        session.Seen = Math.Max(session.Seen, main());   // он видел самое свежее
         return "главный";
     }
 }
 --- tests
-Copy a = new("А") { Lsn = 100 }, b = new("Б") { Lsn = 100 }, c = new("В") { Lsn = 100 }; var r = new Router([a, b, c]);
+Copy a = new("А") { Lsn = 100 }, b = new("Б") { Lsn = 100 }, c = new("В") { Lsn = 100 }; ulong last = 100; var r = new Router([a, b, c], () => last);
 var seen = Enumerable.Range(0, 30).Select(_ => r.Read(new())).ToList(); T.Check("все свежие: работают все три", seen.GroupBy(x => x).Count() == 3 && seen.GroupBy(x => x).All(g => g.Count() == 10), string.Join(" ", seen.Take(9)));
-var s = new Session(); r.Wrote(s, "0/C8"); T.Equal("никто не дошёл до записи: главный", "главный", r.Read(s));
+var s = new Session(); last = 200; r.Wrote(s, "0/C8"); T.Equal("никто не дошёл до записи: главный", "главный", r.Read(s));
 b.Lsn = 200; T.Equal("дошла одна Б", "Б", r.Read(s)); T.Equal("и снова Б", "Б", r.Read(s)); T.Check("чужой человек читает с любой", new[] { r.Read(new()), r.Read(new()), r.Read(new()) }.Distinct().Count() == 3, "");
 r.Wrote(s, "0/10"); T.Equal("старая метка не отматывает назад", "Б", r.Read(s));
-var big = new Session(); r.Wrote(big, "16/B374D848"); a.Lsn = 0xB374D848; T.Equal("старшая половина метки важна", "главный", r.Read(big)); c.Lsn = 0x16B374D848; T.Equal("ровно дошла", "В", r.Read(big));
-Copy x = new("Х") { Lsn = 500 }, y = new("Y") { Lsn = 300 }; var q = new Router([x, y]); var reader = new Session(); T.Equal("просто читает", "Х", q.Read(reader)); T.Equal("на отставшую Y его уже не пустят", "Х", q.Read(reader)); x.Lsn = null; T.Equal("Х не отвечает, а Y отстала", "главный", q.Read(reader)); y.Lsn = 500; T.Equal("Y догнала", "Y", q.Read(reader));
+var big = new Session(); last = 0x16B374D848; r.Wrote(big, "16/B374D848"); a.Lsn = 0xB374D848; T.Equal("старшая половина метки важна", "главный", r.Read(big)); c.Lsn = 0x16B374D848; T.Equal("ровно дошла", "В", r.Read(big));
+Copy x = new("Х") { Lsn = 500 }, y = new("Y") { Lsn = 300 }; ulong top = 500; var q = new Router([x, y], () => top); var reader = new Session(); T.Equal("просто читает", "Х", q.Read(reader)); T.Equal("на отставшую Y его уже не пустят", "Х", q.Read(reader)); x.Lsn = null; top = 900; T.Equal("Х не отвечает, а Y отстала", "главный", q.Read(reader)); y.Lsn = 500; T.Equal("человек уже видел главного на 900, а Y только на 500", "главный", q.Read(reader)); y.Lsn = 900; T.Equal("Y догнала", "Y", q.Read(reader));
 --- bad
 public class Copy(string name) { public string Name => name; public ulong? Lsn { get; set; } }
 public class Session { public ulong Seen { get; set; } }
-public class Router(Copy[] copies)
+public class Router(Copy[] copies, Func<ulong> main)
+{
+    int turn;
+    public void Wrote(Session s, string lsn) { var p = lsn.Split('/'); s.Seen = Math.Max(s.Seen, (Convert.ToUInt64(p[0], 16) << 32) | Convert.ToUInt64(p[1], 16)); }
+    public string Read(Session s) { for (int i = 0; i < copies.Length; i++) { var c = copies[turn++ % copies.Length]; if (c.Lsn >= s.Seen) { s.Seen = c.Lsn!.Value; return c.Name; } } return "главный"; }
+}
+--- bad
+public class Copy(string name) { public string Name => name; public ulong? Lsn { get; set; } }
+public class Session { public ulong Seen { get; set; } }
+public class Router(Copy[] copies, Func<ulong> main)
 {
     int turn;
     public void Wrote(Session s, string lsn) { var p = lsn.Split('/'); s.Seen = Math.Max(s.Seen, (Convert.ToUInt64(p[0], 16) << 32) | Convert.ToUInt64(p[1], 16)); }
@@ -151,7 +161,7 @@ public class Router(Copy[] copies)
 --- bad
 public class Copy(string name) { public string Name => name; public ulong? Lsn { get; set; } }
 public class Session { public ulong Seen { get; set; } }
-public class Router(Copy[] copies)
+public class Router(Copy[] copies, Func<ulong> main)
 {
     int turn;
     public void Wrote(Session s, string lsn) => s.Seen = Math.Max(s.Seen, Convert.ToUInt64(lsn.Split('/')[1], 16));
@@ -160,11 +170,11 @@ public class Router(Copy[] copies)
 --- hint
 `Convert.ToUInt64(текст, 16)` читает шестнадцатеричное число. Старшую половину сдвинь на 32 бита.
 --- hint
-Нашёл подходящую копию: запомни её место в сессии. Она не меньше прежней метки, иначе не подошла бы.
+Нашёл подходящую копию: запомни её место в сессии. Она не меньше прежней метки, иначе не подошла бы. С главным так же, только место спроси у `main()`.
 :::
 
 # sync | Дождаться копии при записи
-Можно решить и с другого конца: не отвечать «сохранено», пока копия не получит запись. В Postgres этим управляет `synchronous_commit`.
+Можно решить и с другого конца: не отвечать «сохранено», пока копия не получит запись. Кого ждать, перечисляют в `synchronous_standby_names`. По умолчанию там пусто, и Postgres не ждёт никого. Насколько ждать, решает `synchronous_commit`:
 
 | Значение | Клиент ждёт, пока запись |
 |---|---|
@@ -199,7 +209,7 @@ public class Router(Copy[] copies)
 ::: q
 ? На главном 1 002 строки. Копия не видела 300 новых и ту одну, зависшую. Сколько строк переживёт переключение?
 = 701
-> Остальные 301 потеряны, хотя клиентам ответили «сохранено». При обычной, асинхронной репликации так будет всегда. Вопрос лишь, сколько это строк.
+> Потеряна 301 строка. Из них про триста клиентам уже ответили «сохранено». При обычной, асинхронной репликации так будет всегда. Вопрос лишь, сколько это строк.
 :::
 
 Дальше хуже. Старый главный не умер, он просто был без связи. Клиенты с обеих сторон продолжили покупать.

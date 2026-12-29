@@ -53,6 +53,7 @@ min: 65
 - Повторный вызов с тем же заказом и теми же местами отвечает так же: человек нажал дважды. Срок при этом можно продлить.
 - Проданное (`sold`) не трогаем никогда, даже если заказ тот же.
 - Два заказа с одинаковыми местами в разном порядке не должны встать друг против друга.
+- Двое нажали в один миг: место достанется одному. Проверил, что свободно, и только потом запер, значит, опоздал.
 --- before
 create table place (id int primary key, state text not null default 'free' check (state in ('free', 'held', 'sold')), order_id int, held_until timestamptz);
 insert into place select i from generate_series(1, 20) i;
@@ -85,7 +86,7 @@ create function hold(p_order int, p_seats int[]) returns int language sql as $$
   select count(*)::int from taken
 $$;
 --- check
-{"code":[["yes","order\\s+by\\s+(\\w+\\.)?id[\\s\\S]*for\\s+(no\\s+key\\s+)?update","Места запираются по порядку номеров"]],"try":[{"name":"Три свободных места","sql":"select hold(1, '{3,1,2}')","rows":"^3$"},{"name":"Держатся десять минут за этим заказом","sql":"select count(*) from place where state = 'held' and order_id = 1 and held_until between now() + interval '9 minutes' and now() + interval '11 minutes'","rows":"^3$"},{"name":"Одно из двух занято: отказ","sql":"select hold(2, '{3,4}')","rows":"^0$"},{"name":"И второе осталось свободным","sql":"select state from place where id = 4","rows":"^free$"},{"name":"Просроченные можно взять","sql":"select hold(3, '{10,11}')","rows":"^2$"},{"name":"Живую чужую бронь нельзя","sql":"select hold(3, '{12}')","rows":"^0$"},{"name":"Повтор того же заказа отвечает так же","sql":"select hold(1, '{1,2,3}')","rows":"^3$"},{"name":"Проданное не вернуть в бронь даже своим заказом","sql":"select hold(7, '{15}')","rows":"^0$"},{"name":"Оно по-прежнему продано","sql":"select state from place where id = 15","rows":"^sold$"}]}
+{"code":[["yes","(?:from\\s+place\\b(?:(?!\\bfrom\\b)[\\s\\S])*?\\bstate\\b(?:(?!\\bfrom\\b)[\\s\\S])*?\\bfor\\s+(?:no\\s+key\\s+)?update)|(?:\\bfor\\s+(?:no\\s+key\\s+)?update[\\s\\S]*\\b(?:where|and|or|when|not)\\b[\\s(]*(?:\\w+\\.)?state\\s*(?:=|<>|!=|in\\b))","Свободно ли место, решено под замком, а не до него"],["yes","order\\s+by\\s+(\\w+\\.)?id[\\s\\S]*for\\s+(no\\s+key\\s+)?update","Места запираются по порядку номеров"]],"try":[{"name":"Три свободных места","sql":"select hold(1, '{3,1,2}')","rows":"^3$"},{"name":"Держатся десять минут за этим заказом","sql":"select count(*) from place where state = 'held' and order_id = 1 and held_until between now() + interval '9 minutes' and now() + interval '11 minutes'","rows":"^3$"},{"name":"Одно из двух занято: отказ","sql":"select hold(2, '{3,4}')","rows":"^0$"},{"name":"И второе осталось свободным","sql":"select state from place where id = 4","rows":"^free$"},{"name":"Просроченные можно взять","sql":"select hold(3, '{10,11}')","rows":"^2$"},{"name":"Живую чужую бронь нельзя","sql":"select hold(3, '{12}')","rows":"^0$"},{"name":"Повтор того же заказа отвечает так же","sql":"select hold(1, '{1,2,3}')","rows":"^3$"},{"name":"Проданное не вернуть в бронь даже своим заказом","sql":"select hold(7, '{15}')","rows":"^0$"},{"name":"Оно по-прежнему продано","sql":"select state from place where id = 15","rows":"^sold$"}]}
 --- bad
 create function hold(p_order int, p_seats int[]) returns int language sql as $$
   with can as (
@@ -96,6 +97,15 @@ create function hold(p_order int, p_seats int[]) returns int language sql as $$
   )
   select count(*)::int from taken
 $$;
+--- bad
+create function hold(p_order int, p_seats int[]) returns int language plpgsql as $$
+begin
+  -- проверили ДО замка
+  if (select count(*) from place where id = any(p_seats) and (state = 'free' or state = 'held' and (held_until < now() or order_id = p_order))) <> cardinality(p_seats) then return 0; end if;
+  perform 1 from place where id = any(p_seats) order by id for update;
+  update place set state = 'held', order_id = p_order, held_until = now() + interval '10 minutes' where id = any(p_seats);
+  return cardinality(p_seats);
+end $$;
 --- hint
 Сначала отдельной частью `with` запри подходящие места: `select id … order by id for update`.
 --- hint
@@ -224,9 +234,9 @@ yes | pay=saga | Страница показывает «Платёж обраб
 
 # more | Куда копать дальше
 ::: sources
-статья | en | Design a Ticket Booking Site Like Ticketmaster, Hello Interview | https://www.hellointerview.com/learn/system-design/problem-breakdowns/ticketmaster | Тот же разбор с другими акцентами. Сравни, где решения разошлись.
-видео | ru | Проектируем Ticketmaster, NowInterview | https://www.youtube.com/watch?v=zxeR5bfsNOg | Полный разговор на час по-русски.
-видео | en | Design Ticketmaster, Hello Interview | https://www.youtube.com/watch?v=fhdPyoO6aXI | Хорошо показано, как отвечать на разных уровнях.
-документация | en | Cloudflare Waiting Room | https://developers.cloudflare.com/waiting-room/ | Готовый зал ожидания: случайная раздача, пропуск в cookie, темп впуска.
-документация | en | Explicit Locking, PostgreSQL | https://www.postgresql.org/docs/current/explicit-locking.html | Всё про `for update` из первых рук.
+статья | англ | Design a Ticket Booking Site Like Ticketmaster, Hello Interview | https://www.hellointerview.com/learn/system-design/problem-breakdowns/ticketmaster | Тот же разбор с другими акцентами. Сравни, где решения разошлись.
+видео | рус | Проектируем Ticketmaster, NowInterview | https://www.youtube.com/watch?v=zxeR5bfsNOg | Полный разговор на час по-русски.
+видео | англ | Design Ticketmaster, Hello Interview | https://www.youtube.com/watch?v=fhdPyoO6aXI | Хорошо показано, как отвечать на разных уровнях.
+документация | англ | Cloudflare Waiting Room | https://developers.cloudflare.com/waiting-room/ | Готовый зал ожидания: случайная раздача, пропуск в cookie, темп впуска.
+документация | англ | Explicit Locking, PostgreSQL | https://www.postgresql.org/docs/current/explicit-locking.html | Всё про `for update` из первых рук.
 :::

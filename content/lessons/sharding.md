@@ -101,7 +101,7 @@ var c = new Ring([five[3], five[0], five[4], five[2], five[1]]); T.Equal("пор
 var gone = new Ring(["кэш-1", "кэш-3", "кэш-4", "кэш-5"]); T.Equal("упал второй: чужие ключи не тронуты", 0, keys.Count(k => b.Find(k) != "кэш-2" && gone.Find(k) != b.Find(k)));
 var heirs = keys.Where(k => b.Find(k) == "кэш-2").GroupBy(gone.Find).Count(); T.Equal("его ключи разошлись по всем", 4, heirs);
 T.Equal("один сервер, одна точка", "а", new Ring(["а"], 1).Find("что угодно"));
-var many = new Ring([.. Enumerable.Range(0, 100).Select(i => $"s{i}")], 200); var w = System.Diagnostics.Stopwatch.StartNew(); for (int i = 0; i < 20000; i++) many.Find(keys[i % 6000]); T.Check("двадцать тысяч точек, двадцать тысяч поисков", w.ElapsedMilliseconds < 1500, $"заняло {w.ElapsedMilliseconds} мс");
+var many = new Ring([.. Enumerable.Range(0, 100).Select(i => $"s{i}")], 200); var w = System.Diagnostics.Stopwatch.StartNew(); int asked = 0; while (asked < 200_000 && w.ElapsedMilliseconds < 3000) many.Find(keys[asked++ % 6000]); T.Check("двадцать тысяч точек, двести тысяч поисков", w.ElapsedMilliseconds < 1500, $"за {w.ElapsedMilliseconds} мс успели {asked} поисков");
 --- rules
 no | GetHashCode | GetHashCode строки в каждом запуске .NET другой: два сервера не договорятся
 --- bad
@@ -118,6 +118,13 @@ public class Ring(IReadOnlyList<string> servers, int points = 200)
     readonly (uint At, string S)[] ring = [.. Enumerable.Range(0, servers.Count).SelectMany(n => Enumerable.Range(0, points).Select(i => (Hash.Of($"{n}#{i}"), servers[n]))).OrderBy(p => p.Item1)];
     public string Find(string key) { var h = Hash.Of(key); int lo = 0, hi = ring.Length; while (lo < hi) { int m = (lo + hi) / 2; if (ring[m].At < h) lo = m + 1; else hi = m; } return ring[lo % ring.Length].S; }
 }
+--- bad
+public static class Hash { public static uint Of(string t) { uint h = 0x811c9dc5; foreach (char c in t) h = (h ^ c) * 0x01000193; h ^= h >> 16; h *= 0x85ebca6b; h ^= h >> 13; h *= 0xc2b2ae35; return h ^ (h >> 16); } }
+public class Ring(IReadOnlyList<string> servers, int points = 200)
+{
+    readonly (uint At, string S)[] ring = [.. servers.SelectMany(s => Enumerable.Range(0, points).Select(i => (Hash.Of($"{s}#{i}"), s))).OrderBy(p => p.Item1)];
+    public string Find(string key) { var h = Hash.Of(key); foreach (var p in ring) if (p.At >= h) return p.S; return ring[0].S; }
+}
 --- hint
 Точка это `Hash.Of($"{server}#{i}")`. Собери все, отсортируй, храни массивом.
 --- hint
@@ -129,6 +136,7 @@ public class Ring(IReadOnlyList<string> servers, int points = 200)
 - Он медленный
 + У строк он в каждом запуске программы другой
 - Он бывает отрицательным, и остаток от деления уйдёт в минус
+  > Бывает, и `servers[hash % n]` на этом падает. Но это лечится приведением к `uint`, а разные ответы двух серверов не лечатся ничем.
 > .NET добавляет к хешу строк случайное зерно, чтобы нельзя было подобрать ключи и завалить словарь. Два сервера получат разные ответы на один ключ, а после перезапуска разъедется и один.
 :::
 

@@ -57,7 +57,7 @@ min: 55
 Слей готовую ленту и списки звёзд в одну страницу.
 
 - `sources`: несколько списков, каждый уже отсортирован от новых к старым. Они ленивые: каждый шаг перебора стоит чтения.
-- Верни `size` постов новее не бывает, старше курсора `before` (`null` это первая страница). Порядок: сначала больший `Id`, он растёт со временем.
+- Верни `size` самых новых постов старше курсора `before` (`null` это первая страница). Порядок: сначала больший `Id`, он растёт со временем.
 - Один пост может прийти из двух списков, показать один раз.
 - `alive(id)` скажет, жив ли пост. Удалённые пропусти, но страницу дополни.
 - Не читай лишнего: у звезды в списке может быть миллион постов.
@@ -237,9 +237,9 @@ yes | page=cursor | «Старше этого» не зависит от тог�
 
 # more | Куда копать дальше
 ::: sources
-статья | en | The Architecture Twitter Uses to Deal with 150M Active Users | https://highscalability.com/the-architecture-twitter-uses-to-deal-with-150m-active-users/ | Как настоящая лента пришла к смешанному способу, с числами.
-статья | en | Design Facebook's News Feed, Hello Interview | https://www.hellointerview.com/learn/system-design/problem-breakdowns/fb-news-feed | Разбор по уровням, что ждут от middle и от senior.
-видео | ru | Мок-интервью: проектируем ленту Twitter, Антон Назаров и Владимир Балун | https://www.youtube.com/watch?v=ZCDFbrpk3WM | Живой разговор на двадцать семь минут, слышны и ошибки.
-видео | en | Design Twitter, NeetCode | https://www.youtube.com/watch?v=o5n85GRKuzk | Спокойно, с рисунками.
-документация | en | Redis sorted sets | https://redis.io/docs/latest/develop/data-types/sorted-sets/ | Структура, на которой держится готовая лента.
+статья | англ | The Architecture Twitter Uses to Deal with 150M Active Users | https://highscalability.com/the-architecture-twitter-uses-to-deal-with-150m-active-users/ | Как настоящая лента пришла к смешанному способу, с числами.
+статья | англ | Design Facebook's News Feed, Hello Interview | https://www.hellointerview.com/learn/system-design/problem-breakdowns/fb-news-feed | Разбор по уровням, что ждут от middle и от senior.
+видео | рус | Мок-интервью: проектируем ленту Twitter, Антон Назаров и Владимир Балун | https://www.youtube.com/watch?v=ZCDFbrpk3WM | Живой разговор на двадцать семь минут, слышны и ошибки.
+видео | англ | Design Twitter, NeetCode | https://www.youtube.com/watch?v=o5n85GRKuzk | Спокойно, с рисунками.
+документация | англ | Redis sorted sets | https://redis.io/docs/latest/develop/data-types/sorted-sets/ | Структура, на которой держится готовая лента.
 :::
