@@ -47,7 +47,7 @@ function inline(s, where) {
     if (/^\*\*.+\*\*$/s.test(t)) return `<strong>${inline(t.slice(2, -2), where)}</strong>`;
     if (/`|\*\*|\[\[/.test(t)) throw new Error(`${where}: непарная разметка: ${t.slice(0, 80)}`);
     return esc(t);
-  }).join('').replace(/ — /g, '\u00a0— ').replace(/(\d) (?=\d{3}(?!\d))/g, '$1\u00a0');
+  }).join('').replace(/(<button type="button" class="term"[^>]*>[^<]*<\/button>)([.,:;!?»)]+)/g, '<span class="glue">$1$2</span>').replace(/ — /g, '\u00a0— ').replace(/(\d) (?=\d{3}(?!\d))/g, '$1\u00a0');
 }
 function markdown(src, where) {
   const out = [], lines = src.split('\n');
