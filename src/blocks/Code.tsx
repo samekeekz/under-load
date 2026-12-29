@@ -53,7 +53,7 @@ export function CodeBlockView({ block, path, done, onDone }: Shared) {
         setCs(r); good = solved(r);
         setMarks(r.diagnostics.filter((d) => d.file === 'main.cs').map((d) => ({ ...d, message: explain(d.id, d.message) })));
       } else {
-        base.current ??= new Sql('tickets');
+        base.current ??= new Sql('tickets', block.before);
         const r = check ? await base.current.check(code, task!.check!) : await base.current.run(code);
         if (!alive.current) return;
         setSql(r); good = !!r.checks?.length && r.checks.every((c) => c.ok);
@@ -102,7 +102,7 @@ export function CodeBlockView({ block, path, done, onDone }: Shared) {
             <>
               {sql.error && <p className="bad-text">{sql.error.message}{sql.error.hint && ` ${sql.error.hint}`}</p>}
               {sql.checks && <Checks list={sql.checks} />}
-              {sql.tables.length > 0 && <Rows t={sql.tables.at(-1)!} />}
+              {(sql.tables.some((t) => t.columns.length) ? sql.tables.filter((t) => t.columns.length && t.columns[0] !== 'pg_stat_force_next_flush') : sql.tables.slice(-1)).slice(-6).map((t, i) => <Rows key={i} t={t} />)}
               {sql.plan && <PlanView plan={sql.plan} />}
             </>
           )}

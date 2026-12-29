@@ -55,7 +55,7 @@ function markdown(src, where) {
     if (l.startsWith('```')) { flush(); const code = []; while (!lines[++i].startsWith('```')) code.push(lines[i]); out.push(pre(code.join('\n'), l.slice(3).trim())); }
     else if (l.startsWith('## ')) { flush(); out.push(`<h3>${inline(l.slice(3), where)}</h3>`); }
     else if (l.startsWith('|')) {
-      flush(); const rows = []; for (; lines[i]?.startsWith('|'); i++) rows.push(lines[i].slice(1, lines[i].lastIndexOf('|')).split(/(?<!\\)\|/).map((c) => inline(c.trim().replace(/\\\|/g, '|'), where))); i--;
+      flush(); const rows = []; for (; lines[i]?.startsWith('|'); i++) rows.push(lines[i].slice(1, lines[i].lastIndexOf('|')).split(/(?<!\\)\|(?![^[\]]*\]\])/).map((c) => inline(c.trim().replace(/\\\|/g, '|'), where))); i--;
       out.push(`<div class="table"><table><thead><tr>${rows[0].map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${rows.slice(2).map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
     } else if (ITEM.test(l)) {
       flush(); const tag = /^\d/.test(l) ? 'ol' : 'ul', items = [];
@@ -81,6 +81,7 @@ const hash = (s) => { let h = 7; for (const c of s) h = Math.imul(h, 31) + c.cod
 function render(b, w) {
   switch (b.kind) {
     case 'text': return { kind: 'text', html: markdown(b.text, w) };
+    case 'run': { const { output, match, rows, error, ...shown } = b; return shown; } // чего ждём от примера, знает только проверка
     case 'predict': case 'q': return { ...b, q: question(b.q, w) };
     case 'quiz': return { ...b, list: b.list.map((q) => question(q, w)) };
     case 'task': return { ...b, text: markdown(b.text, w), hints: b.hints.map((h) => markdown(h, w)), bad: undefined };

@@ -34,13 +34,13 @@ async function work(lang) {
       // гонка вправе не проявиться с первого раза, урок об этом говорит; поэтому примерам с --- match даём три попытки
       let r, errors, ok, tries = 0;
       do {
-        r = await run(b.code); errors = r.diagnostics?.filter((d) => d.error).map((d) => `${d.line}: ${d.message}`).join('; ');
-        ok = b.hang ? r.hung : !r.error && !r.hung && !errors && (b.output !== undefined ? r.text === b.output : b.match ? new RegExp(b.match).test(r.text) : true);
+        r = await run(b.code, lang === 'sql' ? { before: b.before } : undefined); errors = r.diagnostics?.filter((d) => d.error).map((d) => `${d.line}: ${d.message}`).join('; ');
+        ok = b.hang ? r.hung : b.error ? new RegExp(b.error).test(r.error ?? '') : !(b.rows && !new RegExp(b.rows).test(r.rows)) && !r.error && !r.hung && !errors && (b.output !== undefined ? r.text === b.output : b.match ? new RegExp(b.match).test(r.text) : true);
       } while (!ok && lang === 'cs' && b.match && !errors && ++tries < 3);
       if (ok && tries) console.log(`внимание ${where}: получилось с попытки ${tries + 1}`);
-      say(ok, where, `${errors || r.error || (r.hung ? 'завис' : '')} [${short(r.text)}]${ok ? '' : ' ожидалось ' + short(b.output ?? b.match)}`);
+      say(ok, where, `${errors || r.error || (r.hung ? 'завис' : '')} [${short(r.text)}]${r.rows ? ` {${short(r.rows)}}` : ''}${ok ? '' : ' ожидалось ' + short(b.error ?? b.rows ?? b.output ?? b.match)}`);
     } else {
-      const extra = lang === 'cs' ? { tests: b.tests, rules: b.rules } : b.check, why = (r) => short(r.diagnostics?.filter((d) => d.error).map((d) => `${d.file}:${d.line} ${d.message}`).join('; ') || r.error || (r.hung && 'завис') || (r.tests ?? r.checks ?? []).filter((t) => !t.ok).map((t) => `${t.name}: ${t.detail}`).join('; ') || r.text);
+      const extra = lang === 'cs' ? { tests: b.tests, rules: b.rules } : { check: b.check, before: b.before }, why = (r) => short(r.diagnostics?.filter((d) => d.error).map((d) => `${d.file}:${d.line} ${d.message}`).join('; ') || r.error || (r.hung && 'завис') || (r.tests ?? r.checks ?? []).filter((t) => !t.ok).map((t) => `${t.name}: ${t.detail}`).join('; ') || r.text);
       const right = await run(b.solution, extra); say(right.solved, where + ' эталон', why(right));
       const raw = await run(b.start, extra); say(!raw.solved, where + ' заготовка', raw.solved ? 'прошла, задание ничего не проверяет' : why(raw));
       if (b.bad) { const r = await run(b.bad, extra); say(!r.solved, where + ' плохой вариант', r.solved ? 'прошёл' : why(r)); }

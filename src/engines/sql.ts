@@ -7,7 +7,7 @@ const LIMIT_MS = 30_000, LOAD_MS = 300_000;
 // База живёт, пока открыт блок: индекс, созданный в одном запуске, виден в следующем.
 export class Sql {
   #worker?: Worker; #n = 0; #pending = new Set<(e: Error) => void>();
-  constructor(readonly set: string) {}
+  constructor(readonly set: string, readonly before?: string) {}
   #ask(msg: object): Promise<SqlResult> {
     const w = (this.#worker ??= new Worker(new URL('./sql.worker.ts', import.meta.url), { type: 'module' })), id = ++this.#n;
     return new Promise((done, fail) => {
@@ -23,7 +23,7 @@ export class Sql {
       };
       const bad = () => lose('База не загрузилась. Проверь интернет и запусти ещё раз.');
       this.#pending.add(drop); w.addEventListener('message', got); w.addEventListener('error', bad);
-      w.postMessage({ id, set: this.set, ...msg });
+      w.postMessage({ id, set: this.set, before: this.before, ...msg });
     });
   }
   run(sql: string) { return this.#ask({ op: 'run', sql }); }

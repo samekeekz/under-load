@@ -5,7 +5,7 @@
 //   Обычный Markdown: абзацы, списки, таблицы, ```cs, **жирный**, `код`, [ссылка](url), [[термин]], [[термин|как показать]]
 //
 //   ::: predict | q           ? вопрос, «+ верный», «- неверный», «  > почему» под вариантом, «= ответ» (число можно с допуском: «= 120 ±10%»), «> объяснение»
-//   ::: run cs | run sql      код; части: --- output (точный вывод), --- match (регулярное выражение; у SQL по строке «узлы плана | страниц»), --- hang (должен зависнуть)
+//   ::: run cs | run sql      код; части: --- output (точный вывод), --- match (регулярное выражение; у SQL по строке «узлы плана | страниц»), --- hang (должен зависнуть); у SQL ещё --- before (что выполнить заранее), --- rows (выражение для строк ответа), --- error (ждём ошибку базы)
 //   ::: task cs | task sql    условие; части: --- start, --- solution, --- tests (cs), --- rules (cs, «yes|no | регулярное выражение | что проверяем»), --- check (sql, JSON), --- bad (должно не пройти), --- hint
 //   ::: order                 ? вопрос, «1. строка» в верном порядке, «> объяснение»
 //   ::: bug                   ? вопрос, код в ```, «= 7» или «= 7 8» — строки с ошибкой, «* подсказка» после промаха, «> объяснение»
@@ -75,15 +75,15 @@ export function parseBlock(head, body, where) {
       if (!['cs', 'sql'].includes(arg)) throw new Error(`${where}: язык cs или sql`);
       const p = splitParts(body, where);
       if (kind === 'run') {
-        only(p, ['output', 'match', 'hang'], where);
+        only(p, arg === 'cs' ? ['output', 'match', 'hang'] : ['match', 'before', 'rows', 'error'], where);
         if (!p.main.trim()) throw new Error(`${where}: пустой код`);
-        return { kind, lang: arg, code: p.main, ...(p.output !== undefined && { output: p.output }), ...(p.match && { match: p.match }), ...('hang' in p && { hang: true }) };
+        return { kind, lang: arg, code: p.main, ...(p.output !== undefined && { output: p.output }), ...(p.match && { match: p.match }), ...('hang' in p && { hang: true }), ...(p.before && { before: p.before }), ...(p.rows && { rows: p.rows }), ...(p.error && { error: p.error }) };
       }
       const checks = arg === 'cs' ? 'tests' : 'check';
-      only(p, ['start', 'solution', checks, 'bad', 'hints', ...(arg === 'cs' ? ['rules'] : [])], where); need(p, ['start', 'solution', checks], where);
+      only(p, ['start', 'solution', checks, 'bad', 'hints', ...(arg === 'cs' ? ['rules'] : ['before'])], where); need(p, ['start', 'solution', checks], where);
       if (!p.main.trim()) throw new Error(`${where}: нет условия`);
       const rules = p.rules?.split('\n').map((l) => { const [want, re, name, more] = l.split(' | '); if (!['yes', 'no'].includes(want) || !name || more) throw new Error(`${where}: правило: ${l}`); new RegExp(re); return { want: want === 'yes', re, name }; });
-      return { kind, lang: arg, text: p.main.trim(), start: p.start, solution: p.solution, [checks]: arg === 'sql' ? JSON.parse(p.check) : p.tests, ...(rules && { rules }), ...(p.bad && { bad: p.bad }), hints: p.hints ?? [] };
+      return { kind, lang: arg, text: p.main.trim(), start: p.start, solution: p.solution, [checks]: arg === 'sql' ? JSON.parse(p.check) : p.tests, ...(rules && { rules }), ...(p.before && { before: p.before }), ...(p.bad && { bad: p.bad }), hints: p.hints ?? [] };
     }
     case 'order': {
       const ask = lines.find((l) => l.startsWith('? ')), items = lines.filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^\d+\. /, '')), why = lines.filter((l) => l.startsWith('> ')).map((l) => l.slice(2)).join(' ');

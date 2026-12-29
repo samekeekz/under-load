@@ -9,8 +9,8 @@ type B<K extends string, T> = { kind: K; id: string } & T;
 export type Block =
   | { kind: 'text'; id?: undefined; html: string }
   | B<'predict', { q: Question }> | B<'q', { q: Question }> | B<'quiz', { list: Question[] }>
-  | B<'run', { lang: 'cs' | 'sql'; code: string; hang?: boolean }>
-  | B<'task', { lang: 'cs' | 'sql'; text: string; start: string; solution: string; tests?: string; rules?: Rule[]; check?: SqlCheck; hints: string[] }>
+  | B<'run', { lang: 'cs' | 'sql'; code: string; hang?: boolean; before?: string }>
+  | B<'task', { lang: 'cs' | 'sql'; text: string; start: string; solution: string; tests?: string; rules?: Rule[]; check?: SqlCheck; before?: string; hints: string[] }>
   | B<'order', { text: string; items: string[]; why: string }>
   | B<'bug', { text: string; code: string[]; rows: number[]; why: string; hint?: string }>
   | B<'explain', { text: string; points: string[]; sample: string }>
