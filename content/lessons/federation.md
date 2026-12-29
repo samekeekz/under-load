@@ -1,0 +1,296 @@
+title: Подписки, федерация, сравнение с REST и gRPC
+about: Как сервер сам пишет клиенту, как пять команд держат одну схему и когда GraphQL брать не стоит.
+min: 45
+# subs | Сервер пишет первым
+Человек смотрит на схему зала, а места раскупают. Спрашивать каждую секунду дорого. **Подписка** держит соединение открытым, и сервер шлёт изменения сам.
+
+```gql
+subscription {
+  onSeatTaken(concertId: 7) { row seat }
+}
+```
+
+```cs
+public class Subscription
+{
+    [Subscribe, Topic("seats-{concertId}")]
+    public Seat OnSeatTaken(int concertId, [EventMessage] Seat seat) => seat;
+}
+
+// где-то в продаже, после commit
+await events.SendAsync($"seats-{concertId}", seat, ct);
+
+builder.Services.AddGraphQLServer().AddSubscriptionType<Subscription>().AddInMemorySubscriptions();
+app.UseWebSockets();
+```
+
+Ходит это через WebSocket или через SSE, обычный долгий ответ HTTP. SSE проще пустить через прокси, отдельная настройка ему не нужна.
+
+::: predict
+? Запустили второй экземпляр сервиса. Половина людей перестала видеть занятые места. Почему?
+- WebSocket не работает с двумя серверами
++ Событие опубликовали в памяти одного сервера, а подписчик сидит на другом
+- Балансировщик теряет события
+> `AddInMemorySubscriptions` это почта внутри одного процесса. Нескольким экземплярам нужна общая: `AddRedisSubscriptions`, она работает на Redis Pub/Sub.
+:::
+
+::: q
+? Телефон был в тоннеле минуту. Что с событиями за это время?
++ Потеряны: Pub/Sub никому ничего не хранит
+- Придут, когда связь вернётся
+- Придут дважды
+> После восстановления связи клиент сначала перечитывает состояние обычным запросом и только потом слушает изменения. Подписка это ускоритель, а не источник правды.
+:::
+
+# fed | Одна схема на пять команд
+Концерты ведёт одна команда, отзывы другая, места третья. Клиент хочет один запрос. **Федерация** собирает из частей общую схему: перед сервисами стоит шлюз, он знает, у кого какое поле.
+
+```gql
+# сервис каталога                       # сервис отзывов
+type Concert @key(fields: "id") {       type Concert @key(fields: "id") {
+  id: ID!                                 id: ID!
+  title: String!                          reviews: [Review!]!
+}                                       }
+```
+
+Один и тот же `Concert` описан в двух местах, и каждый сервис отдаёт только своё. Склеивают их по ключу.
+
+::: trace План шлюза
+| Шлюз | Каталог | Отзывы |
+```gql
+{
+  concerts(first: 3) {
+    title
+    reviews { stars }
+  }
+}
+```
+@ 2,3 | «это каталог» | `concerts(first: 3) { id title }` | ждёт
+Шлюз разделил запрос. Поле `id` он добавил сам: без ключа склеить нечем.
+@ 2,3 | собирает ключи | вернул 3 концерта | ждёт
+Второй сервис спросить раньше нельзя: ещё неизвестно, про какие концерты.
+? Сколько запросов получит сервис отзывов?
+= 1
+> Шлюз поступает как DataLoader: все ключи одним запросом. В протоколе федерации для этого есть поле `_entities`.
+@ 4 | «это отзывы» | готов | `_entities(ключи: 1, 2, 3) { reviews { stars } }`
+Пачка из трёх ключей.
+@ 2,3,4 | склеил по `id` | готов | вернул отзывы
+Клиент получил один ответ и не знает, что сервисов два.
+:::
+
+::: q
+? Сервис отзывов лежит. Что должен увидеть клиент?
++ Концерты с названиями и ошибку про отзывы
+- Ошибку вместо всего
+- Старые отзывы
+> Если `reviews` может быть `null`. С восклицательным знаком одна чужая служба обрушит весь экран. На границах сервисов `!` особенно дорог.
+:::
+
+Собери такую склейку руками.
+
+::: task cs
+Допиши шлюз. `concerts` отдаёт концерты, `reviews` получает номера и отдаёт средние оценки.
+
+- Оценки спрашивай одним запросом на все концерты.
+- Порядок концертов сохрани.
+- Для концерта без отзывов оценки в ответе нет: `Stars` остаётся `null`.
+- Служба отзывов упала или не ответила за `timeout`: отдай концерты без оценок и добавь в `Errors` строку «отзывы недоступны».
+- Упал каталог: ошибка выходит наружу, показывать нечего.
+--- start
+public record Concert(int Id, string Title);
+public record Card(int Id, string Title, double? Stars);
+public record Page(List<Card> Cards, List<string> Errors);
+
+public class Gateway(
+    Func<CancellationToken, Task<List<Concert>>> concerts,
+    Func<IReadOnlyList<int>, CancellationToken, Task<Dictionary<int, double>>> reviews,
+    TimeSpan timeout)
+{
+    public async Task<Page> GetPageAsync(CancellationToken ct)
+    {
+        var cards = new List<Card>();
+        foreach (var c in await concerts(ct))
+            cards.Add(new(c.Id, c.Title, (await reviews([c.Id], ct))[c.Id]));
+        return new(cards, []);
+    }
+}
+--- solution
+public record Concert(int Id, string Title);
+public record Card(int Id, string Title, double? Stars);
+public record Page(List<Card> Cards, List<string> Errors);
+
+public class Gateway(
+    Func<CancellationToken, Task<List<Concert>>> concerts,
+    Func<IReadOnlyList<int>, CancellationToken, Task<Dictionary<int, double>>> reviews,
+    TimeSpan timeout)
+{
+    public async Task<Page> GetPageAsync(CancellationToken ct)
+    {
+        var found = await concerts(ct);
+        Dictionary<int, double> stars = [];
+        List<string> errors = [];
+        if (found.Count > 0)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(timeout);
+            try { stars = await reviews([.. found.Select(c => c.Id)], limit.Token).WaitAsync(limit.Token); }
+            catch (Exception) when (!ct.IsCancellationRequested) { errors.Add("отзывы недоступны"); }
+        }
+        return new([.. found.Select(c => new Card(c.Id, c.Title, stars.TryGetValue(c.Id, out var s) ? s : null))], errors);
+    }
+}
+--- tests
+int asks = 0; string keys = "";
+Gateway New(Func<CancellationToken, Task<Dictionary<int, double>>> answer, Func<Task<List<Concert>>>? catalog = null) { asks = 0; keys = ""; return new(_ => catalog?.Invoke() ?? Task.FromResult<List<Concert>>([new(3, "Рок"), new(1, "Джаз"), new(2, "Опера")]), (ids, ct) => { asks++; keys = string.Join(",", ids); return answer(ct); }, TimeSpan.FromMilliseconds(200)); }
+string Show(Page p) => string.Join(" ", p.Cards.Select(c => $"{c.Title}:{(c.Stars is { } s ? s.ToString(System.Globalization.CultureInfo.InvariantCulture) : "нет")}")) + (p.Errors.Count > 0 ? " | " + string.Join(", ", p.Errors) : "");
+async Task<string> Run(Gateway g, CancellationToken ct = default) { try { return Show(await g.GetPageAsync(ct).WaitAsync(TimeSpan.FromSeconds(3))); } catch (OperationCanceledException) { return "отмена"; } catch (Exception e) { return e.GetType().Name; } }
+T.Equal("склеено по ключу, порядок каталога", "Рок:4.5 Джаз:5 Опера:3", await Run(New(_ => Task.FromResult(new Dictionary<int, double> { [1] = 5, [2] = 3, [3] = 4.5 }))));
+T.Equal("отзывы спросили один раз", "1 раз: 3,1,2", $"{asks} раз: {keys}");
+T.Equal("у концерта нет отзывов", "Рок:нет Джаз:5 Опера:нет", await Run(New(_ => Task.FromResult(new Dictionary<int, double> { [1] = 5 }))));
+T.Equal("служба отзывов упала", "Рок:нет Джаз:нет Опера:нет | отзывы недоступны", await Run(New(_ => Task.FromException<Dictionary<int, double>>(new HttpRequestException("503")))));
+T.Equal("служба отзывов зависла", "Рок:нет Джаз:нет Опера:нет | отзывы недоступны", await Run(New(async ct => { await Task.Delay(Timeout.Infinite, ct); return []; })));
+T.Equal("зависла и отмену не слушает", "Рок:нет Джаз:нет Опера:нет | отзывы недоступны", await Run(New(async _ => { await Task.Delay(5000); return []; })));
+T.Equal("каталог упал: показывать нечего", "HttpRequestException", await Run(New(_ => Task.FromResult(new Dictionary<int, double>()), () => Task.FromException<List<Concert>>(new HttpRequestException()))));
+T.Equal("концертов нет", "", await Run(New(_ => Task.FromResult(new Dictionary<int, double>()), () => Task.FromResult<List<Concert>>([]))));
+T.Equal("и отзывы тогда не спрашиваем", 0, asks);
+using var gone = new CancellationTokenSource(50); T.Equal("клиент ушёл: это отмена, а не ошибка отзывов", "отмена", await Run(New(async ct => { await Task.Delay(Timeout.Infinite, ct); return []; }), gone.Token));
+--- bad
+public record Concert(int Id, string Title);
+public record Card(int Id, string Title, double? Stars);
+public record Page(List<Card> Cards, List<string> Errors);
+public class Gateway(Func<CancellationToken, Task<List<Concert>>> concerts, Func<IReadOnlyList<int>, CancellationToken, Task<Dictionary<int, double>>> reviews, TimeSpan timeout)
+{
+    public async Task<Page> GetPageAsync(CancellationToken ct)
+    {
+        var found = await concerts(ct); Dictionary<int, double> stars = []; List<string> errors = [];
+        try { stars = await reviews([.. found.Select(c => c.Id)], ct); } catch (Exception) { errors.Add("отзывы недоступны"); }
+        return new([.. found.Select(c => new Card(c.Id, c.Title, stars.TryGetValue(c.Id, out var s) ? s : null))], errors);
+    }
+}
+--- hint
+Свяжи токен клиента со своим таймаутом: `CancellationTokenSource.CreateLinkedTokenSource(ct)` и `CancelAfter`.
+--- hint
+Сосед может не слушать отмену. `WaitAsync(token)` перестанет ждать его в любом случае.
+:::
+
+На .NET шлюз готовый: **Fusion** от авторов Hot Chocolate. Своим его писать не надо, но понимать, что он делает, полезно в три часа ночи.
+
+::: note Цена федерации
+Шлюз видит все запросы: упал он, упало всё. Схему проверяют при сборке каждого сервиса, иначе одна команда сломает общий граф. Двум сервисам и одной команде это не нужно, хватит одного сервера GraphQL.
+:::
+
+# compare | Что взять
+| | REST | gRPC | GraphQL |
+|---|---|---|---|
+| Кто решает, что в ответе | сервер | сервер | клиент |
+| Формат | JSON | двоичный, по схеме | JSON |
+| Кэш в браузере и CDN | из коробки | нет | почти нет: всё POST на один адрес |
+| Поток событий | SSE | в обе стороны | подписки |
+| Из браузера напрямую | да | только через gRPC-Web | да |
+| Что следить | адреса | контракт `.proto` | стоимость запросов |
+
+Насколько двоичный формат меньше? Посчитай сам: вот заказ в JSON и он же по правилам Protobuf. Каждое поле это байт с номером и типом, потом значение; числа занимают столько байтов, сколько им нужно.
+
+::: run cs
+using System.Text; using System.Text.Json;
+
+var order = new { orderId = 41, concertId = 7, seats = 2, total = 18000, status = "paid" };
+var json = JsonSerializer.SerializeToUtf8Bytes(order);
+
+var proto = new List<byte>();
+void Varint(ulong v) { while (v > 127) { proto.Add((byte)(v | 128)); v >>= 7; } proto.Add((byte)v); }
+void Number(int field, ulong v) { Varint((ulong)(field << 3)); Varint(v); }
+void Text(int field, string s) { Varint((ulong)(field << 3 | 2)); Varint((ulong)s.Length); proto.AddRange(Encoding.UTF8.GetBytes(s)); }
+Number(1, 41); Number(2, 7); Number(3, 2); Number(4, 18000); Text(5, "paid");
+
+Console.WriteLine($"JSON     {json.Length} байт: {Encoding.UTF8.GetString(json)}");
+Console.WriteLine($"Protobuf {proto.Count} байт: {Convert.ToHexString(proto.ToArray())}");
+--- output
+JSON     68 байт: {"orderId":41,"concertId":7,"seats":2,"total":18000,"status":"paid"}
+Protobuf 16 байт: 08291007180220D08C012A0470616964
+:::
+
+::: q
+? Что исчезло из двоичного сообщения?
++ Имена полей: вместо них номера
+- Значения
+- Проверка типов
+> Поэтому номера полей в `.proto` нельзя менять и переиспользовать, а переименовать поле можно.
+:::
+
+::: q
+? Мобильное приложение, три экрана с разными данными, медленная сеть. Что взять?
++ GraphQL: один запрос на экран и ничего лишнего
+- gRPC между телефоном и сервером
+- REST с двадцатью адресами
+> Здесь он и родился. Экраны меняются чаще сервера, а каждая лишняя поездка по сети стоит полсекунды.
+:::
+
+::: q
+? Служба заказов спрашивает службу мест тысячу раз в секунду. Что взять?
++ gRPC
+- GraphQL
+- Подписки
+> Оба конца твои, контракт строгий, полей немного. Гибкость не нужна, нужна скорость и срок на каждый вызов: в gRPC он называется `deadline` и сам передаётся дальше по цепочке.
+:::
+
+::: q
+? Публичная афиша, миллион читателей, все видят одно и то же.
++ REST с кэшем в CDN
+- GraphQL
+- gRPC
+> `GET /concerts/7` с `Cache-Control` ответит ближайший к человеку сервер, до тебя запрос не дойдёт. GraphQL ходит `POST`, и такой кэш его не видит. Спасают доверенные документы, их можно звать через GET.
+:::
+
+::: explain
+? Команда из четырёх человек, один сайт, один сервис. Тимлид предлагает GraphQL, «потому что современно». Твоё мнение?
+* выигрыш есть там, где много клиентов с разными экранами
+* цена: N+1, стоимость, права на полях, наблюдение, нет простого кэша
+* для одного клиента хватит REST или BFF
+* решение можно поменять позже
+> GraphQL окупается, когда клиентов много и каждому нужно своё, а сервер не поспевает за экранами. У нас один сайт и один сервис: лишние поля можно просто не отдавать. За свободу придётся платить загрузчиками, оценкой стоимости, правами на каждом поле и отдельным наблюдением, а обычный кэш HTTP перестанет работать. Я бы начал с REST, а к GraphQL вернулся, когда появится мобильное приложение или партнёры.
+:::
+
+# quiz | Квиз
+::: quiz
+? Два экземпляра сервера и подписки в памяти. Что сломается?
++ Часть подписчиков не увидит событий
+- Ничего
+- Сервер не запустится
+> Нужна общая шина, например Redis.
+
+? Что делает клиент после обрыва подписки?
++ Перечитывает состояние запросом и подписывается снова
+- Ждёт пропущенные события
+- Ничего
+> Пропущенного никто не хранил.
+
+? Зачем `@key` в федерации?
++ По нему шлюз склеивает части одного объекта из разных сервисов
+- Для шифрования
+- Чтобы ускорить базу
+> Ключ шлюз добавляет в запрос сам.
+
+? Почему GraphQL плохо кэшируется в CDN?
++ Запросы идут методом POST на один адрес
+- Ответы слишком большие
+- CDN не умеет JSON
+> Ключ обычного кэша это адрес, а он у всех один.
+
+? Можно ли переименовать поле в `.proto`, не сломав старых клиентов?
++ Да, в сообщении ходят номера, а не имена
+- Нет
+  > Нельзя менять номер и тип. Имя видно только в коде.
+> Если кто-то читает то же сообщение как JSON, имя уже важно.
+:::
+
+# more | Куда копать дальше
+::: sources
+документация | англ | GraphQL, «Federation» | https://graphql.org/learn/federation/ | Коротко о самой идее, без привязки к продукту.
+документация | англ | ChilliCream, «Fusion» | https://chillicream.com/docs/fusion | Шлюз для .NET от авторов Hot Chocolate.
+видео | англ | «How Netflix Scales Its API with GraphQL Federation» | https://www.youtube.com/watch?v=QrEOvHdH2Cg | Что вышло, когда схему ведут десятки команд.
+документация | рус | Microsoft, «Сравнение gRPC и HTTP API» | https://learn.microsoft.com/ru-ru/aspnet/core/grpc/comparison | Таблица и советы, когда что.
+статья | англ | Phil Sturgeon, «Understanding RPC, REST and GraphQL» | https://apisyouwonthate.com/blog/understanding-rpc-rest-and-graphql/ | Чем они отличаются по сути, а не по моде.
+документация | англ | Protocol Buffers, «Encoding» | https://protobuf.dev/programming-guides/encoding/ | Как устроены байты из примера выше.
+видео | англ | «GraphQL: The Documentary» | https://www.youtube.com/watch?v=783ccP__No8 | История: какую боль он лечил.
+:::

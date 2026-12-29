@@ -65,6 +65,21 @@ const only = (o, keys, where) => { for (const k of Object.keys(o)) if (!['main',
 const need = (o, keys, where) => { for (const k of keys) if (!o[k]) throw new Error(`${where}: нет части ${k}`); };
 const one = (list, where) => { if (list.length !== 1) throw new Error(`${where}: нужен ровно один вопрос`); return list[0]; };
 
+/** Проверки GraphQL: «max N» обращений, «waves N», «least N» строк, «yes|no | выражение | название», потом «# название», переменные JSON или запрос к схеме, «= выражение» (для схемы «= да» или «= нет»). */
+function gqlCheck(text, where, sdl) {
+  const out = { try: [], code: [] }; let t;
+  for (const l of text.split('\n').filter((x) => x.trim())) {
+    let m;
+    if (l.startsWith('# ')) out.try.push((t = { name: l.slice(2), run: '', want: '' }));
+    else if (t && !t.want && l.startsWith('= ')) { t.want = l.slice(2).trim(); if (sdl ? !['да', 'нет'].includes(t.want) : (new RegExp(t.want), t.run.trim() && !JSON.parse(t.run))) throw new Error(`${where}: ответ проверки: ${l}`); }
+    else if (t && !t.want) t.run += l + '\n';
+    else if ((m = l.match(/^(max|waves|least) (\d+)$/))) out[m[1]] = +m[2];
+    else if ((m = l.match(/^(yes|no) \| (.+) \| (.+)$/))) { new RegExp(m[2]); out.code.push([m[1], m[2], m[3]]); }
+    else throw new Error(`${where}: проверка GraphQL: ${l}`);
+  }
+  if (!out.try.length && out.least === undefined || out.try.some((x) => !x.want)) throw new Error(`${where}: проверка GraphQL без ответа`);
+  return out;
+}
 /** Проверки Redis: «max N», «yes|no | выражение | название», а потом куски «# название», команды, «= выражение для ответов». */
 function redisCheck(text, where) {
   const out = { try: [], code: [] }; let t;
@@ -88,19 +103,20 @@ export function parseBlock(head, body, where) {
     case 'predict': case 'q': return { kind, q: one(parseQuestions(body, where), where) };
     case 'quiz': return { kind, list: parseQuestions(body, where) };
     case 'run': case 'task': {
-      if (!['cs', 'sql', 'redis', 'lua'].includes(arg)) throw new Error(`${where}: язык cs, sql, redis или lua`);
-      const small = arg === 'redis' || arg === 'lua';
-      const p = splitParts(body, where);
+      if (!['cs', 'sql', 'redis', 'lua', 'gql', 'sdl'].includes(arg)) throw new Error(`${where}: язык cs, sql, redis, lua, gql или sdl`);
+      const small = arg === 'redis' || arg === 'lua', gql = arg === 'gql' || arg === 'sdl';
+      const p = splitParts(body, where), extra = gql && { ...(p.with && { with: JSON.parse(p.with) }), ...(p.vars && { vars: JSON.parse(p.vars) }), ...(p.toggles && { toggles: p.toggles.trim().split(/\s+/) }) };
+      if (gql && kind === 'run') { only(p, ['match', 'with', 'vars', 'toggles'], where); if (!p.main.trim() || !p.match) throw new Error(`${where}: нужны запрос и match`); new RegExp(p.match); return { kind, lang: arg, code: p.main, match: p.match, ...extra }; }
       if (kind === 'run') {
         only(p, small ? ['output', 'match', 'before', ...(arg === 'lua' ? ['call'] : [])] : arg === 'cs' ? ['output', 'match', 'hang'] : ['match', 'before', 'rows', 'error'], where);
         if (!p.main.trim()) throw new Error(`${where}: пустой код`);
         return { kind, lang: arg, code: p.main, ...(p.output !== undefined && { output: p.output }), ...(p.match && { match: p.match }), ...('hang' in p && { hang: true }), ...(p.before && { before: p.before }), ...(p.rows && { rows: p.rows }), ...(p.error && { error: p.error }), ...(p.call && { call: p.call }) };
       }
       const checks = arg === 'cs' ? 'tests' : 'check';
-      only(p, ['start', 'solution', checks, 'bads', 'hints', ...(arg === 'cs' ? ['rules'] : ['before']), ...(arg === 'lua' ? ['call'] : [])], where); need(p, ['start', 'solution', checks], where);
+      only(p, ['start', 'solution', checks, 'bads', 'hints', ...(arg === 'cs' ? ['rules'] : gql ? ['with', 'vars', 'toggles'] : ['before']), ...(arg === 'lua' ? ['call'] : [])], where); need(p, ['start', 'solution', checks], where);
       if (!p.main.trim()) throw new Error(`${where}: нет условия`);
       const rules = p.rules?.split('\n').map((l) => { const [want, re, name, more] = l.split(' | '); if (!['yes', 'no'].includes(want) || !name || more) throw new Error(`${where}: правило: ${l}`); new RegExp(re); return { want: want === 'yes', re, name }; });
-      return { kind, lang: arg, text: p.main.trim(), start: p.start, solution: p.solution, [checks]: arg === 'sql' ? JSON.parse(p.check) : small ? redisCheck(p.check, where) : p.tests, ...(p.call && { call: p.call }), ...(rules && { rules }), ...(p.before && { before: p.before }), ...(p.bads && { bads: p.bads }), hints: p.hints ?? [] };
+      return { kind, lang: arg, text: p.main.trim(), start: p.start, solution: p.solution, [checks]: arg === 'sql' ? JSON.parse(p.check) : small ? redisCheck(p.check, where) : gql ? gqlCheck(p.check, where, arg === 'sdl') : p.tests, ...extra, ...(p.call && { call: p.call }), ...(rules && { rules }), ...(p.before && { before: p.before }), ...(p.bads && { bads: p.bads }), hints: p.hints ?? [] };
     }
     case 'order': {
       const ask = lines.find((l) => l.startsWith('? ')), items = lines.filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^\d+\. /, '')), why = lines.filter((l) => l.startsWith('> ')).map((l) => l.slice(2)).join(' ');

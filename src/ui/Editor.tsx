@@ -10,6 +10,7 @@ import { PostgreSQL, sql } from '@codemirror/lang-sql';
 import { setDiagnostics } from '@codemirror/lint';
 import { classHighlighter } from '@lezer/highlight';
 import type { Lang } from '../content';
+import { gqlMode } from '../engines/gql.mode';
 import { redisMode } from '../engines/redis.mode';
 
 export interface Mark { line: number; col: number; endLine: number; endCol: number; error: boolean; message: string }
@@ -38,7 +39,7 @@ export function Editor({ lang, value, onChange, onRun, marks, label, readOnly }:
       autocompletion({ activateOnTypingDelay: 200 }), EditorState.languageData.of(() => [{ autocomplete: completeAnyWord }]),
       // Escape, затем Tab уводит фокус из редактора: так работает стандартная связка CodeMirror
       keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
-      lang === 'sql' ? sql({ dialect: PostgreSQL }) : StreamLanguage.define(lang === 'cs' ? csharp : lang === 'lua' ? lua : redisMode), indentUnit.of(lang === 'cs' ? '    ' : '  '), EditorState.tabSize.of(4),
+      lang === 'sql' ? sql({ dialect: PostgreSQL }) : StreamLanguage.define(lang === 'cs' ? csharp : lang === 'lua' ? lua : lang === 'gql' || lang === 'sdl' ? gqlMode : redisMode), indentUnit.of(lang === 'cs' ? '    ' : '  '), EditorState.tabSize.of(4),
       syntaxHighlighting(classHighlighter), theme, EditorState.readOnly.of(!!readOnly), EditorView.editable.of(!readOnly),
       EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
       EditorView.updateListener.of((u) => { if (u.docChanged) cb.current.onChange?.(u.state.doc.toString()); }),

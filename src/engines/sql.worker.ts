@@ -40,7 +40,7 @@ async function check(set: string, sql: string, c: SqlCheck, before?: string): Pr
   const plain = sql.replace(/--.*$/gm, ''), checks: CheckLine[] = (c.code ?? []).map(([want, re, name]) => ({ name, ok: new RegExp(re, 'i').test(plain) === (want === 'yes'), detail: '' }));
   for (const t of c.try ?? []) {
     try {
-      let last: Results<any> | undefined; for (const p of split((t.sql === '@' ? sql : t.sql))) last = (await db!.exec(p.text, options)).at(-1);
+      let last: Results<any> | undefined; for (const p of split(t.sql === '@' ? sql : t.sql.replace('(@)', () => `(${sql.trim().replace(/;\s*$/, '')}\n)`))) last = (await db!.exec(p.text, options)).at(-1);
       const got = (last?.rows as unknown[][]).map((x) => x.join(' | ')).join('\n');
       checks.push({ name: t.name, ok: !t.fails && (t.rows === undefined || new RegExp(t.rows).test(got)), detail: t.fails ? 'база это разрешила' : `получилось: ${got || 'пусто'}` });
     } catch (e: any) { await db!.exec('rollback').catch(() => {}); checks.push({ name: t.name, ok: !!t.fails, detail: e.message }); }

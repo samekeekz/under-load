@@ -11,6 +11,6 @@ export default defineConfig({
   server: { port: 5299, strictPort: true, headers },
   preview: { port: 5298, strictPort: true }, // без заголовков, как на GitHub Pages
   worker: { format: 'es' },
-  optimizeDeps: { exclude: ['@electric-sql/pglite'], rolldownOptions },
+  optimizeDeps: { include: ['graphql', 'fengari'], exclude: ['@electric-sql/pglite'], rolldownOptions },
   build: { target: 'es2022', chunkSizeWarningLimit: 900, rolldownOptions },
 });
