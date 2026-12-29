@@ -1,16 +1,18 @@
+import type { RedisCheck } from './engines/redis';
 import raw from './generated/index.json';
 import type { Rule } from './engines/rules';
 import type { SqlCheck } from './engines/plan';
 
 export interface Option { ok: boolean; text: string; why?: string }
 export interface Question { key: string; text: string; code?: string; options?: Option[]; answer?: string; why: string }
+export type Lang = 'cs' | 'sql' | 'redis' | 'lua';
 export interface Source { type: string; lang: string; title: string; url: string; why: string }
 type B<K extends string, T> = { kind: K; id: string } & T;
 export type Block =
   | { kind: 'text'; id?: undefined; html: string }
   | B<'predict', { q: Question }> | B<'q', { q: Question }> | B<'quiz', { list: Question[] }>
-  | B<'run', { lang: 'cs' | 'sql'; code: string; hang?: boolean; before?: string }>
-  | B<'task', { lang: 'cs' | 'sql'; text: string; start: string; solution: string; tests?: string; rules?: Rule[]; check?: SqlCheck; before?: string; hints: string[] }>
+  | B<'run', { lang: Lang; code: string; hang?: boolean; before?: string; call?: string }>
+  | B<'task', { lang: Lang; text: string; start: string; solution: string; tests?: string; rules?: Rule[]; check?: SqlCheck & RedisCheck; before?: string; call?: string; hints: string[] }>
   | B<'order', { text: string; items: string[]; why: string }>
   | B<'bug', { text: string; code: string[]; rows: number[]; why: string; hint?: string }>
   | B<'explain', { text: string; points: string[]; sample: string }>

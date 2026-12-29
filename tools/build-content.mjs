@@ -6,14 +6,16 @@ import { csharp } from '@codemirror/legacy-modes/mode/clike';
 import { pgSQL } from '@codemirror/legacy-modes/mode/sql';
 import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { json } from '@codemirror/legacy-modes/mode/javascript';
+import { lua } from '@codemirror/legacy-modes/mode/lua';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { highlightCode, classHighlighter } from '@lezer/highlight';
+import { redisMode } from '../src/engines/redis.mode.ts';
 import course from '../content/course.mjs';
 import labs from '../labs/labs.mjs';
 import { parseLesson } from './parse-lesson.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'src/generated');
-const LANGS = Object.fromEntries(Object.entries({ cs: csharp, sql: pgSQL, sh: shell, json, yaml }).map(([k, v]) => [k, StreamLanguage.define(v)]));
+const LANGS = Object.fromEntries(Object.entries({ cs: csharp, sql: pgSQL, sh: shell, json, yaml, lua, redis: redisMode }).map(([k, v]) => [k, StreamLanguage.define(v)]));
 export const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export function codeLines(code, lang) {

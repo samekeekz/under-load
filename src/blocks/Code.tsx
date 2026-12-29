@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Block } from '../content';
 import { Stopped, cancelRun, runCs, solved, type CsResult } from '../engines/cs';
+import { runRedis, type RedisResult } from '../engines/redis';
 import { Sql, type SqlResult, type Table } from '../engines/sql';
 import { setDraft, useStore } from '../store';
 import { Editor, type Mark } from '../ui/Editor';
@@ -9,6 +10,7 @@ import { Html, num } from '../ui/Html';
 import { PlanView } from './Plan';
 
 type CodeBlock = Extract<Block, { kind: 'run' | 'task' }>;
+const LABEL = { cs: 'Код C#', sql: 'Запрос SQL', redis: 'Команды Redis', lua: 'Скрипт Lua' };
 interface Shared { block: CodeBlock; path: string; done: boolean; onDone: () => void }
 const cell = (v: unknown) => (v === null ? <i className="muted">null</i> : typeof v === 'object' ? JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? String(x) : x)) : String(v));
 
@@ -32,6 +34,7 @@ export function CodeBlockView({ block, path, done, onDone }: Shared) {
   const [part, setPart] = useState(0);
   const [cs, setCs] = useState<CsResult>();
   const [sql, setSql] = useState<SqlResult>();
+  const [redis, setRedis] = useState<RedisResult>();
   const [fail, setFail] = useState('');
   const [marks, setMarks] = useState<Mark[]>();
   const [tries, setTries] = useState(0);
@@ -52,6 +55,10 @@ export function CodeBlockView({ block, path, done, onDone }: Shared) {
         if (!alive.current) return;
         setCs(r); good = solved(r);
         setMarks(r.diagnostics.filter((d) => d.file === 'main.cs').map((d) => ({ ...d, message: explain(d.id, d.message) })));
+      } else if (block.lang !== 'sql') {
+        const r = await runRedis(code, { lang: block.lang, before: block.before, call: block.call }, check ? task!.check : undefined);
+        if (!alive.current) return;
+        setRedis(r); good = r.solved;
       } else {
         base.current ??= new Sql('tickets', block.before);
         const r = check ? await base.current.check(code, task!.check!) : await base.current.run(code);
@@ -61,27 +68,28 @@ export function CodeBlockView({ block, path, done, onDone }: Shared) {
         if (at) { const before = code.slice(0, at - 1).split('\n'), line = before.length, col = before.at(-1)!.length + 1; setMarks([{ line, col, endLine: line, endCol: col + 1, error: true, message: r.error!.message }]); } else setMarks([]);
       }
       if (check) { if (good) onDone(); else setTries((n) => n + 1); }
-    } catch (e) { if (alive.current && !(e instanceof Stopped)) { setFail(e instanceof Error ? e.message : String(e)); setCs(undefined); setSql(undefined); } }
+    } catch (e) { if (alive.current && !(e instanceof Stopped)) { setFail(e instanceof Error ? e.message : String(e)); setCs(undefined); setSql(undefined); setRedis(undefined); } }
     finally { clearTimeout(running); if (alive.current) setState('idle'); }
   };
-  const back = () => { setDraft(path); setCs(undefined); setSql(undefined); setMarks([]); setFail(''); if (block.lang === 'sql') { base.current?.close(); base.current = null; } };
+  const back = () => { setDraft(path); setCs(undefined); setSql(undefined); setRedis(undefined); setMarks([]); setFail(''); if (block.lang === 'sql') { base.current?.close(); base.current = null; } };
   const halt = () => { if (block.lang === 'cs') cancelRun(); else { base.current?.close(); base.current = null; } };
   const text = cs?.output.replace(/\n+$/, ''), errors = cs?.diagnostics.filter((d) => d.error) ?? [];
-  const won = task && ((cs && solved(cs)) || (sql?.checks?.length && sql.checks.every((c) => c.ok)));
-  const busy = state === 'idle' ? '' : block.lang === 'cs' ? (part > 0 && part < 1 ? `Загружаю компилятор C#: ${Math.round(part * 100)} %. Это один раз.` : 'Компилирую и запускаю') : 'База выполняет запрос. В первый раз она загружается несколько секунд.';
+  const won = task && ((cs && solved(cs)) || (sql?.checks?.length && sql.checks.every((c) => c.ok)) || redis?.solved);
+  const busy = state === 'idle' ? '' : block.lang === 'cs' ? (part > 0 && part < 1 ? `Загружаю компилятор C#: ${Math.round(part * 100)} %. Это один раз.`  : 'Компилирую и запускаю') : block.lang !== 'sql' ? 'Выполняю' : 'База выполняет запрос. В первый раз она загружается несколько секунд.';
 
   return (
     <section className={`work ${task ? 'task' : ''}`} aria-label={task ? 'Задание с кодом' : 'Код, который можно запустить'} data-block={block.id}>
       {task && <><h3 className="work-title">Задание{done && <span className="badge ok">решено</span>}</h3><Html html={task.text} className="prose" /></>}
       <div className="pane">
-        <Editor lang={block.lang} value={code} onChange={(v) => setDraft(path, v === first ? undefined : v)} onRun={() => run(!!task)} marks={marks} label={block.lang === 'cs' ? 'Код C#' : 'Запрос SQL'} />
+        <Editor lang={block.lang} value={code} onChange={(v) => setDraft(path, v === first ? undefined : v)} onRun={() => run(!!task)} marks={marks} label={LABEL[block.lang]} />
         <div className="bar">
           {task && <button className="btn primary" onClick={() => run(true)} aria-disabled={state !== 'idle'}>Проверить</button>}
-          {(!task || block.lang === 'sql') && <button className={`btn ${task ? '' : 'primary'}`} onClick={() => run(false)} aria-disabled={state !== 'idle'}>Запустить</button>}
+          {(!task || block.lang !== 'cs') && <button className={`btn ${task ? '' : 'primary'}`} onClick={() => run(false)} aria-disabled={state !== 'idle'}>Запустить</button>}
           {state !== 'idle' && <button className="link" onClick={halt}>Остановить</button>}
           <kbd>{/Mac|iP/.test(navigator.platform) ? '⌘' : 'Ctrl'} Enter</kbd>
           {state === 'idle' && (code !== first || block.lang === 'sql') && <button className="link push" onClick={back}>{block.lang === 'sql' ? 'Вернуть запрос и базу' : 'Вернуть как было'}</button>}
         </div>
+        {block.call && <div className="call"><p className="small muted">Кнопка «Запустить» вызывает скрипт так: сначала ключи, после запятой аргументы.</p><pre className="console">{block.call.trim()}</pre></div>}
         <div className="output" aria-live="polite">
           {busy && <p className="muted">{busy}{part > 0 && part < 1 && <progress value={part} />}</p>}
           {fail && <p className="bad-text">{fail}</p>}
@@ -106,6 +114,7 @@ export function CodeBlockView({ block, path, done, onDone }: Shared) {
               {sql.plan && <PlanView plan={sql.plan} />}
             </>
           )}
+          {!busy && redis && <>{redis.checks && <Checks list={redis.checks} />}{redis.text && <pre className="console">{redis.text}</pre>}</>}
           {!busy && won && <p className="ok-text"><strong>Решено.</strong></p>}
         </div>
       </div>

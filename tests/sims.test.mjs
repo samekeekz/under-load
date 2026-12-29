@@ -8,6 +8,9 @@ import { CASES, hit, own } from '../src/sims/waterfall.model.ts';
 import { ask, empty, leave } from '../src/sims/lockqueue.model.ts';
 import { change, dead, fresh as table, vacuum } from '../src/sims/versions.model.ts';
 import { connections } from '../src/sims/connections.model.ts';
+import { storm } from '../src/sims/stampede.model.ts';
+import { decide, densest, traffic } from '../src/sims/ratelimit.model.ts';
+import { slot } from '../src/sims/slots.model.ts';
 
 const orders = (list) => (list.length < 2 ? [list] : list.flatMap((x, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((r) => [x, ...r])));
 test('порядок middleware: верные есть, их мало, и привычный среди них', () => {
@@ -40,4 +43,15 @@ test('таблица состояний: наивная ломает больш�
   const right = { new: { pay: 'paid', cancel: 'cancelled', expire: 'cancelled', enter: 'deny' }, paid: { pay: 'same', cancel: 'refunded', expire: 'same', enter: 'used' }, used: { pay: 'same', cancel: 'deny', expire: 'same', enter: 'deny' }, cancelled: { pay: 'refunded', cancel: 'same', expire: 'same', enter: 'deny' }, refunded: { pay: 'same', cancel: 'same', expire: 'same', enter: 'deny' } };
   assert.deepEqual(broken(right), []); assert.equal(broken(naive).length, 9, broken(naive).join('; '));
   for (const s of Object.keys(STATES)) for (const e of Object.keys(naive.new)) { if (right[s][e] === naive[s][e]) continue; const t = structuredClone(right); t[s][e] = naive[s][e]; if (STORIES.some((x) => play(right, x.events).steps.some((q) => q.from === s && q.event === e))) assert.ok(broken(t).length, `${s} ${e}: правка ни на что не влияет`); }
+});
+
+test('шторм кэша: обе цели достижимы, защита держит один запрос, на процесс или на всех', () => {
+  assert.ok(storm(2000, 100, 'none').calm > 5000); assert.ok(storm(500, 100, 'none').calm < 5000); assert.deepEqual(['process', 'lock', 'early'].map((g) => storm(2000, 200, g).queries), [4, 1, 1]); assert.equal(storm(2000, 200, 'early').worst, 0);
+});
+test('ограничители: окно пропускает вдвое на границе, журнал никогда не больше предела', () => {
+  const most = (a, t) => densest(t, decide(a, t)), edge = traffic(55, 60, 10); assert.equal(most('fixed', edge), 20); assert.equal(most('log', edge), 10); assert.equal(most('counter', edge), 11);
+  for (let a = 0; a < 170; a += 7) for (let b = 0; b < 170; b += 7) for (const n of [3, 10, 20]) { const t = traffic(a, b, n); assert.ok(most('log', t) <= 10); assert.ok(most('bucket', t) <= 20, `${a} ${b} ${n}`); }
+});
+test('слоты кластера как у настоящего CLUSTER KEYSLOT', () => {
+  for (const [k, s] of [['user:1', 10778], ['order:{42}:items', 8000], ['{42}', 8000], ['42', 8000], ['a{}b', 13694], ['{a}{b}', 15495], ['x{y', 2740], ['привет', 7365]]) assert.equal(slot(k), s, k);
 });

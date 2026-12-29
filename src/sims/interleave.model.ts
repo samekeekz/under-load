@@ -1,7 +1,7 @@
 // Модель чередования: потоки делают неделимые шаги, порядок выбирает человек или полный перебор.
 export interface World { mem: Record<string, number>; reg: Record<string, number>[]; at: number[]; buf: [string, number][][]; held: Record<string, number> }
 export interface Op { code: string; run: (w: World, t: number) => void | 'end'; can?: (w: World, t: number) => boolean; wait?: string }
-export interface Program { title: string; mem: Record<string, number>; threads: Op[][]; buffers?: boolean; labels: Record<string, string>; result: (w: World) => string; good: string[]; names?: string[] }
+export interface Program { title: string; mem: Record<string, number>; threads: Op[][]; buffers?: boolean; labels: Record<string, string>; result: (w: World) => string; good: string[]; names?: string[]; place?: string; wrong?: string; show?: Record<string, (v: number) => string> }
 export type Move = { t: number; flush?: boolean };
 
 const put = (p: Program, w: World, t: number, k: string, v: number) => { if (p.buffers) w.buf[t].push([k, v]); else w.mem[k] = v; };
@@ -89,4 +89,33 @@ const cas: Program = {
   threads: twice(() => [read('sold', 'seen', 'seen = sold'), { code: 'CAS(sold, seen + 1, seen)', run: (w, t) => { if (w.mem.sold === w.reg[t].seen) { w.mem.sold++; w.reg[t].miss = 0; } else { w.reg[t].seen = w.mem.sold; w.reg[t].miss = 1; } } }, { code: 'не вышло: повторить CAS', run: (w, t) => { if (w.reg[t].miss) { if (w.mem.sold === w.reg[t].seen) w.mem.sold++; w.reg[t].miss = 0; } } }]),
   result: (w) => `sold = ${w.mem.sold}`, good: ['sold = 2'],
 };
-export const PROGRAMS: Record<string, Program> = { counter, seat, 'seat-lock': seatLock, store: store(false), 'store-fence': store(true), swap: swap(false), 'swap-sorted': swap(true), cas };
+// кэш и база: читатель не нашёл ключ, покупатель в это время продаёт место. 0 свободно, 1 продано, -1 ключа нет
+const sold = (v: number) => (v < 0 ? 'пусто' : v ? 'продано' : 'свободно');
+const cached = (kind: 'before' | 'after' | 'version'): Program => {
+  const base: Op = { code: 'записать в базу «продано»', run: (w) => { w.mem.db = 1; } }, drop: Op = { code: 'удалить ключ из кэша', run: (w) => { w.mem.cache = -1; } };
+  const put2: Op = { code: 'кэш: записать «продано», версия 2', run: (w) => { if (w.mem.ver < 2) { w.mem.cache = 1; w.mem.ver = 2; } } };
+  return {
+    title: { before: 'удалить ключ, потом записать', after: 'записать, потом удалить ключ', version: 'записать в кэш с версией' }[kind], names: ['Покупатель', 'Читатель'], place: 'База и кэш', wrong: 'База и кэш разошлись, и так будет до конца срока жизни ключа.',
+    mem: { db: 0, cache: -1, ver: 0 }, labels: { db: 'в базе', cache: 'в кэше' }, show: { db: sold, cache: sold, прочитал: sold },
+    threads: [kind === 'before' ? [drop, base] : [base, kind === 'after' ? drop : put2],
+      [{ code: 'кэш: ключа нет?', run: (w) => (w.mem.cache < 0 ? undefined : 'end') }, { code: 'прочитать базу', run: (w, t) => { w.reg[t]['прочитал'] = w.mem.db; } },
+        { code: kind === 'version' ? 'кэш: записать, если версия новее' : 'положить прочитанное в кэш', run: (w, t) => { const v = w.reg[t]['прочитал']; if (kind !== 'version') w.mem.cache = v; else if (w.mem.ver < v + 1) { w.mem.cache = v; w.mem.ver = v + 1; } } }]],
+    result: (w) => `в базе продано, в кэше ${sold(w.mem.cache)}`, good: ['в базе продано, в кэше продано', ...(kind === 'version' ? [] : ['в базе продано, в кэше пусто'])],
+  };
+};
+// замок с арендой: у сервиса А он истёк во время паузы. token выдаёт Redis, seen помнит хранилище
+const lease = (kind: 'bare' | 'write' | 'read'): Program => {
+  const take = (name: string): Op => ({ code: `SET lock ${name} NX EX 10`, wait: 'замок занят', can: (w) => w.mem.lock === 0, run: (w, t) => { w.mem.lock = t + 1; w.mem.token++; if (kind !== 'bare') w.reg[t].token = w.mem.token; } });
+  const late = (w: World, t: number) => kind !== 'bare' && w.reg[t].token < w.mem.seen;
+  const load: Op = { code: kind === 'read' ? 'прочитать остаток, показать token' : 'прочитать остаток', run: (w, t) => { if (kind === 'read') { if (late(w, t)) { w.mem.denied++; return 'end'; } w.mem.seen = w.reg[t].token; } w.reg[t].x = w.mem.left; } };
+  const save: Op = { code: kind === 'bare' ? 'записать остаток − 1' : 'записать остаток − 1, показать token', run: (w, t) => { if (late(w, t)) { w.mem.denied++; return; } if (kind !== 'bare') w.mem.seen = w.reg[t].token; w.mem.left = w.reg[t].x - 1; } };
+  return {
+    title: { bare: 'только замок', write: 'токен при записи', read: 'токен при чтении и записи' }[kind], names: ['Сервис А', 'Сервис Б'], place: 'Redis и склад', wrong: 'Оба сервиса уверены, что продали по билету, а списан один.',
+    mem: { left: 10, lock: 0, token: 0, seen: 0, denied: 0 }, labels: { left: 'осталось', lock: 'замок у', ...(kind !== 'bare' && { seen: 'склад видел token' }) }, show: { lock: (v) => ['никого', 'А', 'Б'][v] },
+    threads: [[take('A'), load, save], [{ code: 'прошло 10 секунд, замок истёк', wait: 'ждёт, пока А возьмёт замок', can: (w) => w.at[0] > 0, run: (w) => { w.mem.lock = 0; } }, take('B'), load, save]],
+    result: (w) => `осталось ${w.mem.left} из 10${w.mem.denied ? ', одному отказано' : ''}`, good: ['осталось 8 из 10', ...(kind === 'bare' ? [] : ['осталось 9 из 10, одному отказано'])],
+  };
+};
+export const PROGRAMS: Record<string, Program> = {
+  'cache-before': cached('before'), 'cache-after': cached('after'), 'cache-version': cached('version'), lease: lease('bare'), 'lease-write': lease('write'), 'lease-read': lease('read'),
+  counter, seat, 'seat-lock': seatLock, store: store(false), 'store-fence': store(true), swap: swap(false), 'swap-sorted': swap(true), cas };

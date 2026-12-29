@@ -17,7 +17,7 @@ let bad = 0, good = 0;
 const say = (ok, where, text) => { ok ? good++ : bad++; if (!ok || verbose) console.log(`${ok ? 'ок ' : 'НЕТ'} ${where}: ${text}`); };
 const short = (s) => String(s ?? '').replace(/\n/g, ' / ').slice(0, 260);
 
-const jobs = { cs: [], sql: [] };
+const jobs = { cs: [], sql: [], redis: [], lua: [] };
 for (const f of fs.readdirSync(path.join(ROOT, 'content/lessons')).filter((x) => x.endsWith('.md') && (!only.length || only.includes(x.slice(0, -3))))) {
   const lesson = parseLesson(fs.readFileSync(path.join(ROOT, 'content/lessons', f), 'utf8'), f.slice(0, -3));
   for (const s of lesson.steps) for (const b of s.blocks) if (b.kind === 'run' || b.kind === 'task') jobs[b.lang].push([`${lesson.id}/${s.id}/${b.id}`, b]);
@@ -34,13 +34,13 @@ async function work(lang) {
       // гонка вправе не проявиться с первого раза, урок об этом говорит; поэтому примерам с --- match даём три попытки
       let r, errors, ok, tries = 0;
       do {
-        r = await run(b.code, lang === 'sql' ? { before: b.before } : undefined); errors = r.diagnostics?.filter((d) => d.error).map((d) => `${d.line}: ${d.message}`).join('; ');
+        r = await run(b.code, lang !== 'cs' ? { before: b.before, call: b.call } : undefined); errors = r.diagnostics?.filter((d) => d.error).map((d) => `${d.line}: ${d.message}`).join('; ');
         ok = b.hang ? r.hung : b.error ? new RegExp(b.error).test(r.error ?? '') : !(b.rows && !new RegExp(b.rows).test(r.rows)) && !r.error && !r.hung && !errors && (b.output !== undefined ? r.text === b.output : b.match ? new RegExp(b.match).test(r.text) : true);
       } while (!ok && lang === 'cs' && b.match && !errors && ++tries < 3);
       if (ok && tries) console.log(`внимание ${where}: получилось с попытки ${tries + 1}`);
       say(ok, where, `${errors || r.error || (r.hung ? 'завис' : '')} [${short(r.text)}]${r.rows ? ` {${short(r.rows)}}` : ''}${ok ? '' : ' ожидалось ' + short(b.error ?? b.rows ?? b.output ?? b.match)}`);
     } else {
-      const extra = lang === 'cs' ? { tests: b.tests, rules: b.rules } : { check: b.check, before: b.before }, why = (r) => short(r.diagnostics?.filter((d) => d.error).map((d) => `${d.file}:${d.line} ${d.message}`).join('; ') || r.error || (r.hung && 'завис') || (r.tests ?? r.checks ?? []).filter((t) => !t.ok).map((t) => `${t.name}: ${t.detail}`).join('; ') || r.text);
+      const extra = lang === 'cs' ? { tests: b.tests, rules: b.rules } : { check: b.check, before: b.before, call: b.call }, why = (r) => short(r.diagnostics?.filter((d) => d.error).map((d) => `${d.file}:${d.line} ${d.message}`).join('; ') || r.error || (r.hung && 'завис') || (r.tests ?? r.checks ?? []).filter((t) => !t.ok).map((t) => `${t.name}: ${t.detail}`).join('; ') || r.text);
       const right = await run(b.solution, extra); say(right.solved, where + ' эталон', why(right));
       const raw = await run(b.start, extra); say(!raw.solved, where + ' заготовка', raw.solved ? 'прошла, задание ничего не проверяет' : why(raw));
       for (const [i, code] of (b.bads ?? []).entries()) { const r = await run(code, extra); say(!r.solved, `${where} плохой вариант ${i + 1}`, r.solved ? 'прошёл' : why(r)); }
@@ -49,7 +49,7 @@ async function work(lang) {
   await page.close();
 }
 // у каждого SQL-блока своя база, их можно гнать в три вкладки; C# в одной: потоки соседних заданий исказили бы гонки
-await Promise.all([work('cs'), work('sql'), work('sql'), work('sql')]);
+await Promise.all([work('cs'), work('sql'), work('sql'), work('sql'), work('redis'), work('lua')]);
 await browser.close(); await vite.close();
 console.log(`${bad ? 'Есть ошибки' : 'Все примеры и задания в порядке'}: верно ${good}, неверно ${bad}`);
 process.exit(bad ? 1 : 0);

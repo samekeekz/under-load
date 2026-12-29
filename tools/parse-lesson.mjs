@@ -65,6 +65,21 @@ const only = (o, keys, where) => { for (const k of Object.keys(o)) if (!['main',
 const need = (o, keys, where) => { for (const k of keys) if (!o[k]) throw new Error(`${where}: нет части ${k}`); };
 const one = (list, where) => { if (list.length !== 1) throw new Error(`${where}: нужен ровно один вопрос`); return list[0]; };
 
+/** Проверки Redis: «max N», «yes|no | выражение | название», а потом куски «# название», команды, «= выражение для ответов». */
+function redisCheck(text, where) {
+  const out = { try: [], code: [] }; let t;
+  for (const l of text.split('\n').map((x) => x.trim()).filter(Boolean)) {
+    let m;
+    if (l.startsWith('# ')) out.try.push((t = { name: l.slice(2), run: '', want: '' }));
+    else if (t && !t.want && l.startsWith('= ')) { t.want = l.slice(2); new RegExp(t.want); }
+    else if (t && !t.want) t.run += l + '\n';
+    else if ((m = l.match(/^max (\d+)$/))) out.max = +m[1];
+    else if ((m = l.match(/^(yes|no) \| (.+) \| (.+)$/))) { new RegExp(m[2]); out.code.push([m[1], m[2], m[3]]); }
+    else throw new Error(`${where}: проверка Redis: ${l}`);
+  }
+  if (!out.try.length || out.try.some((x) => !x.want || !x.run)) throw new Error(`${where}: у проверки Redis нет команд или ответа`);
+  return out;
+}
 export function parseBlock(head, body, where) {
   const [kind, ...rest] = head.split(' ');
   const arg = rest.join(' ').trim();
@@ -73,18 +88,19 @@ export function parseBlock(head, body, where) {
     case 'predict': case 'q': return { kind, q: one(parseQuestions(body, where), where) };
     case 'quiz': return { kind, list: parseQuestions(body, where) };
     case 'run': case 'task': {
-      if (!['cs', 'sql'].includes(arg)) throw new Error(`${where}: язык cs или sql`);
+      if (!['cs', 'sql', 'redis', 'lua'].includes(arg)) throw new Error(`${where}: язык cs, sql, redis или lua`);
+      const small = arg === 'redis' || arg === 'lua';
       const p = splitParts(body, where);
       if (kind === 'run') {
-        only(p, arg === 'cs' ? ['output', 'match', 'hang'] : ['match', 'before', 'rows', 'error'], where);
+        only(p, small ? ['output', 'match', 'before', ...(arg === 'lua' ? ['call'] : [])] : arg === 'cs' ? ['output', 'match', 'hang'] : ['match', 'before', 'rows', 'error'], where);
         if (!p.main.trim()) throw new Error(`${where}: пустой код`);
-        return { kind, lang: arg, code: p.main, ...(p.output !== undefined && { output: p.output }), ...(p.match && { match: p.match }), ...('hang' in p && { hang: true }), ...(p.before && { before: p.before }), ...(p.rows && { rows: p.rows }), ...(p.error && { error: p.error }) };
+        return { kind, lang: arg, code: p.main, ...(p.output !== undefined && { output: p.output }), ...(p.match && { match: p.match }), ...('hang' in p && { hang: true }), ...(p.before && { before: p.before }), ...(p.rows && { rows: p.rows }), ...(p.error && { error: p.error }), ...(p.call && { call: p.call }) };
       }
       const checks = arg === 'cs' ? 'tests' : 'check';
-      only(p, ['start', 'solution', checks, 'bads', 'hints', ...(arg === 'cs' ? ['rules'] : ['before'])], where); need(p, ['start', 'solution', checks], where);
+      only(p, ['start', 'solution', checks, 'bads', 'hints', ...(arg === 'cs' ? ['rules'] : ['before']), ...(arg === 'lua' ? ['call'] : [])], where); need(p, ['start', 'solution', checks], where);
       if (!p.main.trim()) throw new Error(`${where}: нет условия`);
       const rules = p.rules?.split('\n').map((l) => { const [want, re, name, more] = l.split(' | '); if (!['yes', 'no'].includes(want) || !name || more) throw new Error(`${where}: правило: ${l}`); new RegExp(re); return { want: want === 'yes', re, name }; });
-      return { kind, lang: arg, text: p.main.trim(), start: p.start, solution: p.solution, [checks]: arg === 'sql' ? JSON.parse(p.check) : p.tests, ...(rules && { rules }), ...(p.before && { before: p.before }), ...(p.bads && { bads: p.bads }), hints: p.hints ?? [] };
+      return { kind, lang: arg, text: p.main.trim(), start: p.start, solution: p.solution, [checks]: arg === 'sql' ? JSON.parse(p.check) : small ? redisCheck(p.check, where) : p.tests, ...(p.call && { call: p.call }), ...(rules && { rules }), ...(p.before && { before: p.before }), ...(p.bads && { bads: p.bads }), hints: p.hints ?? [] };
     }
     case 'order': {
       const ask = lines.find((l) => l.startsWith('? ')), items = lines.filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^\d+\. /, '')), why = lines.filter((l) => l.startsWith('> ')).map((l) => l.slice(2)).join(' ');
@@ -109,7 +125,7 @@ export function parseBlock(head, body, where) {
       if (!m || !arg) throw new Error(`${where}: формат разбора`);
       const panes = m[1].split('|').map((s) => s.trim()), rows = m[3]?.split('\n').length ?? 0;
       const frames = m[4].split(/^@ ?/m).slice(1).map((part) => {
-        const [head, ...rest] = part.trimEnd().split('\n'), [at, ...values] = head.split(' | ').map((s) => s.trim());
+        const [head, ...rest] = part.trimEnd().split('\n'), [at, ...values] = head.split(/\s+\|(?=\s|$)/).map((s) => s.trim()); // пустая ячейка: «a | | b»
         const lines = at === '-' ? [] : at.split(',').map(Number), q = rest.findIndex((l) => l.startsWith('? ')), say = (q < 0 ? rest : rest.slice(0, q)).join('\n').trim();
         if (values.length !== panes.length || lines.some((n) => !(n >= 1 && n <= rows)) || !say) throw new Error(`${where}: шаг разбора: ${head}`);
         return { lines, values, say, ...(q >= 0 && { q: one(parseQuestions(rest.slice(q).join('\n'), where), where) }) };
