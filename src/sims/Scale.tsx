@@ -84,7 +84,7 @@ const SHOW = 120;
 export function RingSim({ onGoal }: SimProps) {
   const [way, setWay] = useState<Spot>('mod'), [servers, setN] = useState(3), [virtual, setV] = useState<'1' | '10' | '200'>('1'), v = +virtual, m = useMemo(() => move(way, servers, v), [way, servers, v]);
   const [was, now] = useMemo(() => [place(way, servers, v), place(way, servers + 1, v)], [way, servers, v]), ring = useMemo(() => (way === 'ring' ? points(servers + 1, v) : []), [way, servers, v]);
-  const met = useGoals([m.moved >= 0.745, m.moved < m.ideal + 0.03 && m.skew < 1.2], onGoal), arc = (a: number, b: number) => { const p = (t: number) => `${(100 + 84 * Math.sin(t * 2 * Math.PI)).toFixed(2)} ${(100 - 84 * Math.cos(t * 2 * Math.PI)).toFixed(2)}`; return `M${p(a)}A84 84 0 ${b - a > 0.5 ? 1 : 0} 1 ${p(b)}`; };
+  const met = useGoals([m.moved > 0.85, m.moved < m.ideal + 0.03 && m.skew < 1.2], onGoal), arc = (a: number, b: number) => { const p = (t: number) => `${(100 + 84 * Math.sin(t * 2 * Math.PI)).toFixed(2)} ${(100 - 84 * Math.cos(t * 2 * Math.PI)).toFixed(2)}`; return `M${p(a)}A84 84 0 ${b - a > 0.5 ? 1 : 0} 1 ${p(b)}`; };
   const say = way === 'mod' ? `Остаток от деления сменился почти у всех: переезжает ${pct(m.moved)} ключей. Кэш в этот момент пуст, а база получает всё.`
     : m.skew > 1.4 ? `Переехало ${pct(m.moved)}, но дуги вышли разной длины: самый занятый сервер держит в ${m.skew.toFixed(1).replace('.', ',')} раза больше среднего.` : `Переехало ${pct(m.moved)}, меньше некуда: ${pct(m.ideal)} это доля нового сервера. Остальные ключи на месте.`;
   return (
@@ -98,7 +98,7 @@ export function RingSim({ onGoal }: SimProps) {
       </div>
       <ul className="shares">{m.load.map((l, i) => <li key={i} className={i === servers ? 'new' : ''}><span>Сервер {i + 1}{i === servers && ', новый'}</span><span className="fill"><i style={{ width: `${Math.min(100, (l / KEYS) * (servers + 1) * 45)}%` }} /></span><b>{num(l)}</b></li>)}</ul>
       <p className="verdict" aria-live="polite">{say}</p>
-      <Goals met={met} list={['Добавить один сервер и перевезти три четверти ключей', 'Перевезти почти столько, сколько достанется новому, а самый занятый сервер перегружен меньше чем на 20 %']} />
+      <Goals met={met} list={['Добавить всего один сервер, а перевезти больше 85 % ключей', 'Перевезти почти столько, сколько достанется новому, а самый занятый сервер перегружен меньше чем на 20 %']} />
       <p className="small muted">Ключей {num(KEYS)}, хеш настоящий.</p>
     </div>
   );

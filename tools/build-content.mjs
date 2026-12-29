@@ -115,6 +115,7 @@ const quick = fs.readFileSync(path.join(ROOT, 'content/check.md'), 'utf8').split
   if (!t || items.length !== 4) throw new Error('диагностика: в треке нужно четыре вопроса: ' + track.trim());
   return items.map((item) => { const nl = item.indexOf('\n'), chapter = item.slice(0, nl).trim(), where = 'диагностика ' + chapter, list = parseQuestions(item.slice(nl + 1), where); if (list.length !== 1 || !t.chapters.some((c) => c.id === chapter)) throw new Error(where + ': один вопрос и глава из своего трека'); return { track: t.id, chapter, q: question(list[0], where) }; });
 });
+const place = new Map(course.flatMap((t) => t.chapters).map((c, i) => [c.id, i])); quick.sort((a, b) => place.get(a.chapter) - place.get(b.chapter)); // порядок курса: глава может опираться на прежние
 if (quick.length !== course.length * 4 || new Set(quick.map((x) => x.chapter)).size !== quick.length) throw new Error('диагностика: по четыре разных главы на трек');
 fs.writeFileSync(path.join(OUT, 'check.json'), JSON.stringify(quick));
 // Лаборатории: условие из labs/<id>/README.md, первая строка это заголовок

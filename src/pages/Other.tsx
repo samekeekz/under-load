@@ -71,7 +71,8 @@ export function Progress() {
       <p className="row"><button className="btn primary" onClick={download}>Сохранить в файл</button><button className="btn" onClick={() => file.current!.click()}>Загрузить из файла</button><input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => load(e.target.files?.[0])} aria-label="Файл прогресса" /></p>
       <p aria-live="polite">{note}</p>
       <h2>Начать заново</h2><p>Удаляет решения, черновики и повторение в этом браузере.</p>
-      <p className="row">{sure ? <><button className="btn danger" onClick={() => { replaceState({ ...initial(), theme: s.theme }); setSure(false); setNote('Прогресс удалён.'); }}>Да, удалить прогресс</button><button className="link" onClick={() => setSure(false)}>Оставить</button></> : <button className="btn" onClick={() => setSure(true)}>Удалить прогресс</button>}</p>
+      {sure ? <><p>Решённые главы, черновики и повторение пропадут, вернуть их нельзя. Если жалко, сначала сохрани файл.</p><p className="row"><button key="keep" className="btn primary" autoFocus onClick={() => setSure(false)}>Оставить</button><button key="save" className="btn" onClick={download}>Сохранить в файл</button><button key="drop" className="btn danger" onClick={() => { replaceState({ ...initial(), theme: s.theme }); setSure(false); setNote('Прогресс удалён.'); }}>Да, удалить прогресс</button></p></>
+        : <p className="row"><button key="ask" className="btn" onClick={() => { setSure(true); setNote(''); }}>Удалить прогресс</button></p>}
     </main>
   );
 }

@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "engines": { "node": ">=22.18" },
   "scripts": {
     "dev": "node tools/build-content.mjs && vite",
     "build": "node tools/build-content.mjs && tsc --noEmit && vite build",
@@ -11,6 +12,7 @@
     "check:lessons": "node tools/check-lessons.mjs",
     "check:ui": "node tools/check-ui.mjs",
     "check:breaks": "node tools/check-breaks.mjs",
+    "check:walk": "LIMIT_MIN=40 node tools/check-walk.mjs",
     "check:labs": "node tools/check-labs.mjs",
     "check:links": "node --use-system-ca tools/check-links.mjs",
     "runner": "sh tools/build-runner.sh",

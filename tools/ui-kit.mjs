@@ -7,7 +7,7 @@ import { serve } from './serve.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 export const lesson = (id) => JSON.parse(fs.readFileSync(`${root}/src/generated/lessons/${id}.json`, 'utf8'));
 export const ready = JSON.parse(fs.readFileSync(`${root}/src/generated/index.json`, 'utf8')).course.flatMap((t) => t.chapters).filter((c) => c.ready);
-setTimeout(() => { console.log('НЕТ: сценарии не уложились в 4 минуты'); process.exit(1); }, 240_000).unref();
+const LIMIT = +(process.env.LIMIT_MIN ?? 4); setTimeout(() => { console.log(`НЕТ: сценарии не уложились в ${LIMIT} мин`); process.exit(1); }, LIMIT * 60_000).unref();
 export const site = await serve();
 export const browser = await chromium.launch({ channel: 'chrome' });
 const fails = []; let passed = 0;

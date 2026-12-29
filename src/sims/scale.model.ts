@@ -19,6 +19,10 @@ export function line(load: number, workers: number, spread: Spread, shared: bool
   return sum(out);
 }
 
+// Куча: ближайшее окончание сверху. У захлебнувшегося сервера в очереди десятки тысяч дел, перебирать их на каждый запрос нельзя.
+function push(h: number[], x: number) { let i = h.length; h.push(x); while (i > 0) { const up = (i - 1) >> 1; if (h[up] <= x) break; h[i] = h[up]; i = up; } h[i] = x; }
+function pop(h: number[]) { const x = h.pop()!; if (!h.length) return; let i = 0; for (;;) { let k = 2 * i + 1; if (k >= h.length) break; if (k + 1 < h.length && h[k + 1] < h[k]) k++; if (h[k] >= x) break; h[i] = h[k]; i = k; } h[i] = x; }
+
 /** Балансировщик и десять серверов. Каждый делает четыре дела разом, дело в среднем 20 мс. */
 export type Way = 'round' | 'random' | 'least' | 'two' | 'sticky';
 export type Trouble = 'none' | 'slow' | 'broken';
@@ -28,7 +32,7 @@ export function balance(way: Way, trouble: Trouble, eject: boolean, load = 0.6, 
   const r = rng(11), gap = TASK / (SERVERS * SLOTS * load), out = new Float64Array(n), count = Array(SERVERS).fill(0), work = Array(SERVERS).fill(0), slots = Array.from({ length: SERVERS }, () => new Float64Array(SLOTS)), flying: number[][] = Array.from({ length: SERVERS }, () => []);
   const pins = Array.from({ length: 12 }, () => Math.floor(r() * SERVERS)); let now = 0, errors = 0, turn = 0, badAt = 0, away = -1;
   for (let i = 0; i < n; i++) {
-    now += exp(r, gap); for (const f of flying) { let k = 0; for (const end of f) if (end > now) f[k++] = end; f.length = k; }
+    now += exp(r, gap); for (const f of flying) while (f.length && f[0] <= now) pop(f);
     const can = (s: number) => !(s === 0 && now < away);
     let s = 0; const any = () => { let x; do x = Math.floor(r() * SERVERS); while (!can(x)); return x; };
     if (way === 'round') do s = turn++ % SERVERS; while (!can(s));
@@ -37,7 +41,7 @@ export function balance(way: Way, trouble: Trouble, eject: boolean, load = 0.6, 
     else if (way === 'two') { const a = any(), b = any(); s = flying[b].length < flying[a].length ? b : a; }
     else { let best = Infinity, ties = 0; for (let k = 0; k < SERVERS; k++) if (can(k)) { const l = flying[k].length; if (l < best) { best = l; ties = 1; s = k; } else if (l === best && r() < 1 / ++ties) s = k; } }
     const sick = s === 0 && trouble !== 'none', own = slots[s]; let j = 0; for (let k = 1; k < SLOTS; k++) if (own[k] < own[j]) j = k;
-    const took = sick && trouble === 'broken' ? 1 : exp(r, TASK) * (sick ? 5 : 1), start = Math.max(now, own[j]); own[j] = start + took; flying[s].push(own[j]); count[s]++; work[s] += took; out[i] = own[j] - now;
+    const took = sick && trouble === 'broken' ? 1 : exp(r, TASK) * (sick ? 5 : 1), start = Math.max(now, own[j]); own[j] = start + took; push(flying[s], own[j]); count[s]++; work[s] += took; out[i] = own[j] - now;
     if (sick && trouble === 'broken') { errors++; if (eject && ++badAt >= 5) { badAt = 0; away = now + 30_000; } }
   }
   return { share: count.map((c) => c / n), busy: work.map((w) => Math.min(1, w / (now * SLOTS))), times: sum(out), errors: errors / n };

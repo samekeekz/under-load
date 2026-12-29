@@ -55,7 +55,7 @@ export function ChainSim({ onGoal }: SimProps) {
 }
 
 export function RetryStormSim({ onGoal }: SimProps) {
-  const [timeout, setT] = useState(10), [retries, setR] = useState(3), [pause, setPause] = useState<Pause>('now'), [guard, setGuard] = useState<Guard>('none'), r = retryStorm(timeout / 10, retries, pause, guard), top = Math.max(1000, ...r.load);
+  const [timeout, setT] = useState(10), [retries, setR] = useState(0), [pause, setPause] = useState<Pause>('now'), [guard, setGuard] = useState<Guard>('none'), r = retryStorm(timeout / 10, retries, pause, guard), top = Math.max(1000, ...r.load);
   const quick = r.back !== undefined && r.back <= TO + 5, met = useGoals([r.back === undefined, quick && retries > 0], onGoal);
   const say = r.back === undefined ? `Сервер здоров с ${TO}-й секунды, а ответов нет до самого конца. Приходит ${Math.round(r.load[SPAN - 1])} запросов в секунду при силе ${POWER}, и каждый успевает устареть в очереди.`
     : quick ? `Через ${r.back - TO || 'неполную'} ${r.back - TO ? plural(r.back - TO, 'секунду', 'секунды', 'секунд') : 'секунду'} после починки всё как раньше.` : `Чинили 5 секунд, а люди ждали ещё ${r.back - TO}: сервер доделывал запросы, от которых все уже ушли.`;
@@ -75,7 +75,7 @@ export function RetryStormSim({ onGoal }: SimProps) {
 
 const CHECKS: [Check, string][] = [['none', 'нет'], ['self', 'сам жив'], ['db', 'сам и база']];
 export function ProbesSim({ onGoal }: SimProps) {
-  const [live, setLive] = useState<Check>('db'), [ready, setReady] = useState<Check>('none'), r = health(live, ready);
+  const [live, setLive] = useState<Check>('none'), [ready, setReady] = useState<Check>('none'), r = health(live, ready);
   const met = useGoals([r.restarts > 1, live === 'self' && ready === 'self'], onGoal);
   const say = live === 'db' ? `База прилегла на ${DB[1] - DB[0]} секунд, и Kubernetes перезапустил здоровые поды: ${r.restarts} ${plural(r.restarts, 'раз', 'раза', 'раз')}. Афиша, которой база не нужна, лежала ${r.cachedDown} с.`
     : ready === 'db' ? `Без базы не готов никто, и убрали всех сразу. Афиша могла работать, а лежала ${r.cachedDown} с.` : live === 'none' ? 'Зависший под никто не перезапустит: он так и останется мёртвым.' : ready === 'none' ? 'Перезапуск есть, но пока под висит и пока стартует, запросы всё равно идут в него.' : 'База лежала, а афиша нет. Зависший под убрали из очереди, перезапустили и вернули.';

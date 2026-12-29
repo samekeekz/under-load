@@ -6,10 +6,14 @@
 
 ## Запуск
 
+Нужен Node 22.18 или новее.
+
 ```bash
 npm install
 npm run dev
 ```
+
+Сайт откроется на http://localhost:5299.
 
 ## Проверки
 
@@ -20,11 +24,11 @@ npm run dev
 | `npm run check:lessons` | каждый пример и каждое задание: эталон проходит, заготовка нет |
 | `npm run check:ui` | сценарии сайта в Chrome, как на GitHub Pages: без особых заголовков, из подпапки |
 | `npm run check:links` | внешние источники открываются |
-
 | `npm run check:breaks` | поломки, которые уже случались: обрыв сети, полная память браузера, две вкладки, зависший код |
+| `npm run check:walk` | робот-ученик проходит каждую главу до конца: ответы, задания, разборы, симуляторы, квиз. Минут десять |
 | `npm run check:labs` | лаборатории: заготовка красная, эталон зелёный. Нужны .NET 10 и Docker |
 
-Для `check:lessons`, `check:breaks` и `check:ui` нужен установленный Google Chrome.
+Для `check:lessons`, `check:breaks`, `check:ui` и `check:walk` нужны установленный Google Chrome и готовая сборка: сначала `npm run build`.
 
 ## Лаборатории
 

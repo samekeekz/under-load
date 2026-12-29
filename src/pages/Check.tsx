@@ -10,9 +10,9 @@ const firstOpen = () => { const c = getState().check, i = probes.findIndex((p) =
 
 /** Диагностика: сорок вопросов, по четыре на трек. Уроков не закрывает, только подсказывает порядок. */
 export function Check() {
-  const [list, setList] = useState<{ track: string; chapter: string; q: Question }[]>(), [lost, setLost] = useState(false), [at, setAt] = useState(firstOpen), [seen, setSeen] = useState(false), check = useStore((s) => s.check);
+  const [list, setList] = useState<{ track: string; chapter: string; q: Question }[]>(), [lost, setLost] = useState(false), [at, setAt] = useState(firstOpen), [seen, setSeen] = useState(false), check = useStore((s) => s.check), [sure, setSure] = useState(false);
   useEffect(() => { loadProbes().then(setList, () => setLost(true)); }, []);
-  const next = () => { setSeen(false); setAt(at + 1); scrollTo(0, 0); }, again = () => { unprobe(); setAt(0); setSeen(false); scrollTo(0, 0); };
+  const next = () => { setSeen(false); setAt(at + 1); scrollTo(0, 0); }, again = () => { unprobe(); setAt(0); setSeen(false); setSure(false); scrollTo(0, 0); };
   const plan = at >= TOTAL ? advice(check, probes) : undefined, item = list?.[at];
   if (plan) {
     const right = plan.reduce((n, t) => n + t.right, 0), start = plan.flatMap((t) => t.missed)[0];
@@ -25,7 +25,8 @@ export function Check() {
             {t.missed.length > 0 ? <p>Начни с {plural(t.missed.length, 'главы', 'глав', 'глав')}: {t.missed.map((c, i) => <span key={c}>{i > 0 && ', '}<a href={`#/lesson/${c}`}>{chapterById.get(c)!.title}</a></span>)}.</p> : <p className="muted">Можно оставить на потом: пробеги квизы и задания.</p>}
           </li>))}</ol>
         <p className="muted">Четыре вопроса показывают, где искать, но темы целиком не проверяют. Поэтому главы остались непройденными.</p>
-        <p className="row">{start && <a className="btn primary" href={`#/lesson/${start}`}>Начать: {chapterById.get(start)!.title}</a>}<a className="btn" href="#/">К карте курса</a><button className="link" onClick={again}>Пройти ещё раз</button></p>
+        <p className="row">{start && <a className="btn primary" href={`#/lesson/${start}`}>Начать: {chapterById.get(start)!.title}</a>}<a className="btn" href="#/">К карте курса</a>{!sure && <button key="ask" className="link" onClick={() => setSure(true)}>Пройти ещё раз</button>}</p>
+        {sure && <p className="row">Прежние ответы сотрутся.<button key="keep" className="btn" autoFocus onClick={() => setSure(false)}>Оставить</button><button key="drop" className="btn" onClick={again}>Стереть и начать</button></p>}
       </main>
     );
   }

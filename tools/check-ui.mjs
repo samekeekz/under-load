@@ -95,9 +95,9 @@ const all = [
     let p = await open('#/lesson/boundaries/draw'); const put = (m, s) => p.getByRole('button', { name: `${m}: сервис ${s}` }).click();
     await put('Каталог', 'Б'); await put('Места', 'В'); await put('Оплата', 'Г'); await p.locator('.verdict', { hasText: 'Распределённый монолит' }).waitFor(); for (const m of ['Каталог', 'Места', 'Оплата']) await put(m, 'А'); await put('Письма', 'Б'); await put('Отчёты', 'В'); await goals(p, 2);
     p = await open('#/lesson/sync-async/case'); const box = (name) => p.locator('.links > div', { hasText: name }); await box('Письма').getByText('Уронить').click(); await box('Бонусы').getByText('Уронить').click(); for (const n of ['Письма', 'Бонусы']) await box(n).getByRole('button', { name: 'событие' }).click(); await goals(p, 2);
-    p = await open('#/lesson/resilience/case'); await pick(p, 'Защита', 'предохранитель'); await goals(p, 2);
+    p = await open('#/lesson/resilience/case'); await p.locator('.sim .slider', { hasText: 'Повторов' }).locator('input').fill('3'); await pick(p, 'Защита', 'предохранитель'); await goals(p, 2);
     p = await open('#/lesson/saga/case'); for (const n of ['просто три вызова', 'с записью шага', 'с записью и ключом']) { await pick(p, 'Как написан код', n); for (const b of await p.locator('.code-steps button').all()) await b.click(); } await goals(p, 3);
-    p = await open('#/lesson/kubernetes/case'); await pick(p, /livenessProbe/, 'сам жив'); await pick(p, /readinessProbe/, 'сам жив'); await goals(p, 2);
+    p = await open('#/lesson/kubernetes/case'); await pick(p, /livenessProbe/, 'сам и база'); await pick(p, /livenessProbe/, 'сам жив'); await pick(p, /readinessProbe/, 'сам жив'); await goals(p, 2);
   }),
   scenario('Симуляторы масштабирования: цели достижимы руками', async () => {
     const goals = async (p, n) => { await p.waitForFunction((n) => document.querySelectorAll('.goals li').length === n && document.querySelectorAll('.goals li.ok').length === n, n, { timeout: 8000 }); }, dial = (p, name, v) => p.locator('.sim .slider', { hasText: name }).locator('input').fill(String(v));
@@ -107,7 +107,7 @@ const all = [
     const at = (id, sim) => open(`#/lesson/${id}/${lesson(id).steps.find((s) => s.blocks.some((b) => b.name === sim)).id}`);
     p = await at('balancing', 'balance'); await pick(p, 'Кому отдать запрос', 'самому свободному'); await pick(p, 'Сервер 1', 'мгновенно отвечает 500'); await pick(p, 'Выводить того, кто ошибается', 'да, на 30 секунд'); await pick(p, 'Сервер 1', 'впятеро медленнее'); await goals(p, 3);
     p = await at('replication', 'reads'); await dial(p, 'Копия Б отстаёт', 5); await pick(p, 'Откуда читаем', 'копия не старше моей записи'); await goals(p, 2);
-    p = await at('sharding', 'ring'); await dial(p, 'Было серверов', 4); await pick(p, 'Как выбираем сервер для ключа', 'кольцо'); await pick(p, 'Точек на кольце у каждого сервера', '200'); await goals(p, 2);
+    p = await at('sharding', 'ring'); await dial(p, 'Было серверов', 9); await pick(p, 'Как выбираем сервер для ключа', 'кольцо'); await pick(p, 'Точек на кольце у каждого сервера', '200'); await goals(p, 2);
     p = await at('consensus', 'raft'); for (const n of [1, 2]) await pick(p, `Где узел ${n}`, 'справа'); await p.getByRole('button', { name: 'Записать справа' }).click(); await p.getByRole('button', { name: 'Записать слева' }).click(); for (const n of [1, 2]) await pick(p, `Где узел ${n}`, 'слева'); for (const n of [3, 4, 5]) await pick(p, `Где узел ${n}`, 'упал'); await goals(p, 3);
     p = await at('backpressure', 'shed'); await dial(p, 'Приходит', 200); await pick(p, 'Что делать с лишними', 'короткая очередь, покупки вперёд'); await goals(p, 2);
     p = await at('capacity', 'plan'); await dial(p, 'Людей в день', 2); await dial(p, 'Запросов на человека', 10); await dial(p, 'Пик выше', 30); await dial(p, 'Процессора на запрос', 1); await dial(p, 'Людей в день', 3); await goals(p, 2);
@@ -144,6 +144,18 @@ const all = [
         for (const e of document.querySelectorAll('.cm-editor')) { e.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); const g = [...e.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].filter((x) => x.style.visibility !== 'hidden'), l = [...e.querySelectorAll('.cm-line')]; for (let i = 0; i < Math.min(g.length, l.length); i++) if (Math.abs(g[i].getBoundingClientRect().top - l[i].getBoundingClientRect().top) > 2) { out.push('номер строки ' + (i + 1)); break; } } return out; });
       must(!bad.length, `${hash}: ${bad.join(', ')}`); await p.context().close();
     }
+  }),
+  scenario('Двойной щелчок по «Удалить прогресс» ничего не стирает', async () => {
+    const p = await open('#/progress', { state: { theme: 'auto', done: { 'race/lost': 1 }, quiz: {}, lessons: { race: 1 }, drafts: {}, review: {}, check: {} } }); await p.getByRole('button', { name: 'Удалить прогресс' }).dblclick(); await p.waitForTimeout(400); must((await saved(p)).lessons.race, 'двойной щелчок стёр прогресс');
+    const ask = p.getByRole('button', { name: 'Удалить прогресс', exact: true }); if (await ask.count()) { await ask.focus(); await p.keyboard.press('Enter'); await p.keyboard.press('Enter'); await p.waitForTimeout(400); must((await saved(p)).lessons.race, 'два Enter стёрли прогресс'); await ask.click(); }
+    await p.getByRole('button', { name: 'Да, удалить прогресс' }).click(); await p.getByText('Прогресс удалён.').waitFor(); await p.waitForTimeout(400); must(!(await saved(p)).lessons.race, 'не удалилось');
+  }),
+  scenario('Число со словом это верный ответ, два числа нет', async () => {
+    const list = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../src/generated/check.json'), 'utf8')), at = list.findIndex((x) => x.q.answer === '201');
+    for (const [text, good] of [['201 запрос', true], [' 201 ', true], ['200 или 201', false], ['двести', false]]) { const p = await open('#/check', { state: { theme: 'auto', done: {}, quiz: {}, lessons: {}, drafts: {}, review: {}, check: Object.fromEntries(list.slice(0, at).map((x) => [x.chapter, 1])) } }); await p.locator('.field').fill(text); await p.getByRole('button', { name: 'Ответить' }).click(); await p.locator(`.answer .${good ? 'ok' : 'bad'}-text`).waitFor(); await p.context().close(); }
+  }),
+  scenario('Поиск понимает падежи и как говорят', async () => {
+    const p = await open(); for (const [q, want] of [['дедлок', 'взаимная блокировка'], ['шардинг', 'Шардирование'], ['саги', 'Сага'], ['кеш', 'Кэш'], ['кубернетес', 'Kubernetes'], ['транзакция', 'изоляции'], ['кворум', 'Кворум']]) { await p.keyboard.press('/'); await p.locator('.search input').fill(q); await p.locator('#hits li', { hasText: want }).first().waitFor({ timeout: 3000 }); await p.keyboard.press('Escape'); await p.locator('.search').waitFor({ state: 'detached' }); }
   }),
   scenario('Термин открывается и закрывается', async () => { const p = await open('#/lesson/race/three'); await p.locator('.term').first().click(); await p.locator('.term-card:popover-open', { hasText: 'Двое прочитали' }).waitFor(); await p.keyboard.press('Escape'); must(!(await p.locator('.term-card:popover-open').count()), 'не закрылся'); }),
   scenario('Главная: перегрузка и починка', async () => {

@@ -4,9 +4,10 @@ import { QUIZ_PASS } from '../progress';
 import { Html, Inline, plural } from '../ui/Html';
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/[,;]/g, ' ').replace(/−/g, '-').replace(/\s+/g, ' ');
-const number = (s: string) => Number(s.replace(/[^\d.,-]/g, '').replace(',', '.') || NaN);
-const same = (a: string, b: string): boolean => { const near = b.match(/^(.+) ±([\d.]+)(%?)$/); if (!near) return exact(a, b); const x = number(a), y = number(near[1]); return Math.abs(x - y) <= (near[3] ? (Math.abs(y) * +near[2]) / 100 : +near[2]) + 1e-9; };
-const exact = (a: string, b: string) => norm(a) === norm(b) || (/^-?\d+$/.test(norm(b)) && norm(a).replace(/ /g, '') === norm(b));
+// «201 запрос», «1 000», «−5 %»: берём число, если оно в ответе одно.
+const number = (s: string) => { const all = norm(s.replace(/,/g, '.')).match(/-?\d+(?: \d{3}(?!\d))*(?:\.\d+)?/g); return all?.length === 1 ? Number(all[0].replace(/ /g, '')) : NaN; };
+export const same = (a: string, b: string): boolean => { const near = b.match(/^(.+) ±([\d.]+)(%?)$/); if (!near) return exact(a, b); const x = number(a), y = number(near[1]); return Math.abs(x - y) <= (near[3] ? (Math.abs(y) * +near[2]) / 100 : +near[2]) + 1e-9; };
+const exact = (a: string, b: string) => norm(a) === norm(b) || (/^-?\d+([.,]\d+)?$/.test(b.replace(/\s/g, '')) && number(a) === number(b));
 // Порядок вариантов зависит от вопроса и попытки, а не от записи в уроке.
 export function order(n: number, seed: number) {
   const xs = Array.from({ length: n }, (_, i) => i); let h = seed;
