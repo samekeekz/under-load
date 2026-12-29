@@ -13,7 +13,7 @@ import { gqlMode } from '../src/engines/gql.mode.ts';
 import { redisMode } from '../src/engines/redis.mode.ts';
 import course from '../content/course.mjs';
 import labs from '../labs/labs.mjs';
-import { parseLesson } from './parse-lesson.mjs';
+import { parseLesson, parseQuestions } from './parse-lesson.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'src/generated');
 const LANGS = Object.fromEntries(Object.entries({ cs: csharp, sql: pgSQL, sh: shell, json, ts: typescript, yaml, lua, redis: redisMode, gql: gqlMode }).map(([k, v]) => [k, StreamLanguage.define(v)]));
@@ -109,6 +109,14 @@ for (const f of fs.readdirSync(path.join(ROOT, 'content/lessons')).filter((x) =>
   fs.writeFileSync(path.join(OUT, 'lessons', id + '.json'), JSON.stringify(lesson));
   ready[id] = { min: lesson.min, about: lesson.about, steps: lesson.steps.map((s) => ({ id: s.id, title: s.title, need: s.blocks.filter((b) => ['predict', 'q', 'task', 'order', 'bug', 'explain', 'trace', 'design'].includes(b.kind) || (b.kind === 'sim' && b.goal)).map((b) => b.id), quiz: s.blocks.some((b) => b.kind === 'quiz') })) };
 }
+// Диагностика: по четыре вопроса на трек, у каждого «@ глава», куда отправить, если ответ неверный
+const quick = fs.readFileSync(path.join(ROOT, 'content/check.md'), 'utf8').split(/^# /m).slice(1).flatMap((part) => {
+  const [track, ...items] = part.split(/^@ /m), t = course.find((x) => x.id === track.trim());
+  if (!t || items.length !== 4) throw new Error('диагностика: в треке нужно четыре вопроса: ' + track.trim());
+  return items.map((item) => { const nl = item.indexOf('\n'), chapter = item.slice(0, nl).trim(), where = 'диагностика ' + chapter, list = parseQuestions(item.slice(nl + 1), where); if (list.length !== 1 || !t.chapters.some((c) => c.id === chapter)) throw new Error(where + ': один вопрос и глава из своего трека'); return { track: t.id, chapter, q: question(list[0], where) }; });
+});
+if (quick.length !== course.length * 4 || new Set(quick.map((x) => x.chapter)).size !== quick.length) throw new Error('диагностика: по четыре разных главы на трек');
+fs.writeFileSync(path.join(OUT, 'check.json'), JSON.stringify(quick));
 // Лаборатории: условие из labs/<id>/README.md, первая строка это заголовок
 fs.mkdirSync(path.join(OUT, 'labs'));
 for (const lab of labs) {
@@ -119,6 +127,6 @@ for (const lab of labs) {
 }
 const ids = course.flatMap((t) => t.chapters.map((c) => c.id));
 if (new Set(ids).size !== ids.length) throw new Error('повтор id главы');
-fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ course: course.map((t) => ({ ...t, chapters: t.chapters.map((c) => ({ ...c, hook: inline(c.hook, c.id), ...(ready[c.id] && { ready: ready[c.id] }) })) })), terms, labs }));
+fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ course: course.map((t) => ({ ...t, chapters: t.chapters.map((c) => ({ ...c, hook: inline(c.hook, c.id), ...(ready[c.id] && { ready: ready[c.id] }) })) })), terms, labs, probes: quick.map(({ track, chapter }) => ({ track, chapter })) }));
 const idle = Object.keys(terms).filter((k) => !used.has(k));
 console.log(`глав ${ids.length}, готово уроков ${Object.keys(ready).length}, лабораторий ${labs.length}, терминов ${Object.keys(terms).length}${idle.length ? ', не упомянуты: ' + idle.join(', ') : ''}`);

@@ -46,3 +46,5 @@ export const remember = (keys: string[], wrong: string[]) => update((s) => ({ re
 export const reviewed = (key: string, right: boolean) => update((s) => (s.review[key]?.due && s.review[key].due <= dayKey() ? { review: { ...s.review, [key]: answer(s.review[key], right, dayKey()) } } : {}));
 export const forget = (key: string) => update((s) => { const { [key]: _, ...review } = s.review; return { review }; });
 export const quizScore = (lesson: string, percent: number) => update((s) => { const next = { ...s, quiz: { ...s.quiz, [lesson]: Math.max(percent, s.quiz[lesson] ?? 0) } }; return { quiz: next.quiz, ...settle(next, lesson) }; });
+export const probed = (chapter: string, ok: boolean) => update((s) => ({ check: { ...s.check, [chapter]: ok ? 1 : 0 } }));
+export const unprobe = () => update(() => ({ check: {} }));

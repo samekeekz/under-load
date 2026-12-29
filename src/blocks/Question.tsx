@@ -52,6 +52,19 @@ export function Predict({ q, done, onDone }: { q: Data; done: boolean; onDone: (
   );
 }
 
+// Вопрос диагностики: одна попытка, можно честно сказать «не знаю».
+export function Probe({ q, onAnswer }: { q: Data; onAnswer: (ok: boolean) => void }) {
+  const [given, setGiven] = useState<Given>(blank(q)), [shown, setShown] = useState(false), [skipped, setSkipped] = useState(false), ok = !skipped && right(q, given);
+  const end = (skip: boolean) => { setSkipped(skip); setShown(true); onAnswer(!skip && right(q, given)); };
+  return (
+    <form className="question" onSubmit={(e) => { e.preventDefault(); if (!shown && !empty(given)) end(false); }}>
+      <Fields q={q} given={given} onChange={setGiven} shown={shown} attempt={0} locked={shown} />
+      <div className="answer" aria-live="polite">{shown && <p><strong className={ok ? 'ok-text' : 'bad-text'}>{ok ? 'Верно.' : skipped ? 'Разберём.' : 'Неверно.'}</strong> {!ok && q.answer && <>Ответ: {q.answer.replace(/ ±.*/, '')}. </>}<Inline html={q.why} /></p>}</div>
+      {!shown && <p className="row"><button className="btn primary" disabled={empty(given)}>Ответить</button><button type="button" className="btn" onClick={() => end(true)}>Не знаю</button></p>}
+    </form>
+  );
+}
+
 export function Question({ q, done, onDone, onFirst }: { q: Data; done: boolean; onDone: () => void; onFirst?: (ok: boolean) => void }) {
   const [given, setGiven] = useState<Given>(blank(q)), [shown, setShown] = useState(false), [misses, setMisses] = useState(0), [tip, setTip] = useState(false);
   const first = useRef(true), ok = shown && right(q, given);

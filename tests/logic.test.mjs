@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, answer, due, enroll, fixed, initial, parseState } from '../src/progress.ts';
+import { addDays, advice, answer, due, enroll, fixed, initial, parseState } from '../src/progress.ts';
 import { PROGRAMS, STUCK, apply, explore, isOver, moves, outcome, start } from '../src/sims/interleave.model.ts';
 import { depth, scan, sorted, match } from '../src/sims/btree.model.ts';
 import { erlangC, limit, stations, total } from '../src/sims/load.model.ts';
@@ -90,4 +90,13 @@ test('пул: модель сходится с замером .NET 10 (300 за�
 });
 test('взаимная блокировка возможна только при разном порядке, CAS не теряет', () => {
   assert.ok(explore(PROGRAMS.swap).outcomes.some((o) => o.value === STUCK)); assert.deepEqual(explore(PROGRAMS['swap-sorted']).outcomes.map((o) => o.value), ['у Ани 5, у Бори 5']); assert.deepEqual(explore(PROGRAMS.cas).outcomes.map((o) => o.value), ['sold = 2']);
+});
+
+test('диагностика: совет только после всех ответов, слабые разделы первыми, уроки не закрываются', () => {
+  const probes = ['a', 'b', 'c'].flatMap((t) => [1, 2, 3, 4].map((n) => ({ track: t, chapter: t + n }))), check = {};
+  for (const p of probes) check[p.chapter] = p.track === 'a' ? 1 : p.track === 'b' ? +(p.chapter === 'b1') : +(p.chapter !== 'c4');
+  const { c4: _, ...part } = check; assert.equal(advice(part, probes), undefined); assert.equal(advice({}, []), undefined);
+  const plan = advice(check, probes); assert.deepEqual(plan.map((t) => [t.track, t.level, t.right]), [['b', 'слабо', 1], ['c', 'средне', 3], ['a', 'сильно', 4]]); assert.deepEqual(plan[1].missed, ['c4']);
+  const s = parseState({ done: {}, review: {}, check: { a1: 1, a2: 0, a3: 7, '<x>': 1 } }); assert.deepEqual(s.check, { a1: 1, a2: 0 }); assert.deepEqual(s.lessons, {});
+  assert.deepEqual(parseState({ done: {}, review: {} }).check, {}); // файл до появления диагностики
 });

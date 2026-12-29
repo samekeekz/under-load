@@ -1,7 +1,7 @@
 // Две вкладки пишут в одно хранилище. Каждая помнит, что изменила сама, и накладывает только это на запись другой.
 import type { State } from './progress';
 
-const MAPS = ['done', 'quiz', 'lessons', 'drafts', 'review'] as const, SINGLE = ['theme', 'last'] as const;
+const MAPS = ['done', 'quiz', 'lessons', 'drafts', 'review', 'check'] as const, SINGLE = ['theme', 'last'] as const;
 export type Dirty = Set<string>; // «поле» или «поле|ключ»
 export function track(was: State, now: State, dirty: Dirty) {
   for (const f of MAPS) {

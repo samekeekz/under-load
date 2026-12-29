@@ -112,6 +112,17 @@ const all = [
     p = await at('backpressure', 'shed'); await dial(p, 'Приходит', 200); await pick(p, 'Что делать с лишними', 'короткая очередь, покупки вперёд'); await goals(p, 2);
     p = await at('capacity', 'plan'); await dial(p, 'Людей в день', 2); await dial(p, 'Запросов на человека', 10); await dial(p, 'Пик выше', 30); await dial(p, 'Процессора на запрос', 1); await dial(p, 'Людей в день', 3); await goals(p, 2);
   }),
+  scenario('Диагностика: прервать, вернуться, увидеть пробелы; главы не закрыты', async () => {
+    const list = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../src/generated/check.json'), 'utf8')), p = await open('#/check'), weak = list[4].track;
+    const reply = async (x, know) => { if (!know) return p.getByRole('button', { name: 'Не знаю' }).click(); if (x.q.options) { const n = await p.locator('.option').evaluateAll((els, html) => { const d = document.createElement('div'); d.innerHTML = html; return els.findIndex((e) => e.textContent === d.textContent); }, x.q.options.find((o) => o.ok).text); await p.locator('.option input').nth(n).check(); } else await p.locator('.field').fill(x.q.answer.replace(/ ±.*/, '')); await p.getByRole('button', { name: 'Ответить' }).click(); await p.locator('.answer .ok-text').waitFor(); };
+    for (const [i, x] of list.entries()) {
+      if (i === 6) { await p.waitForTimeout(400); await p.reload(); await p.getByText('Вопрос 7 из 40').waitFor(); }
+      await reply(x, x.track !== weak); await p.getByRole('button', { name: i < 39 ? 'Дальше' : 'Показать, где пробелы' }).click();
+    }
+    await p.getByText('Верно 36 из 40').waitFor(); must(await p.locator('.plan li').count() === 10 && await p.locator('.plan li.weak').count() === 1 && (await p.locator('.plan li').first().getAttribute('class')) === 'weak', 'порядок разделов');
+    await p.waitForTimeout(400); const s = await saved(p); must(Object.keys(s.check).length === 40 && !Object.keys(s.lessons).length && !Object.keys(s.done).length, 'диагностика закрыла главу');
+    await p.goto(site.url + '#/'); await p.locator('.hero .btn.primary', { hasText: 'Начать' }).waitFor(); must((await p.locator('.hero .btn.primary').getAttribute('href')) === '#/lesson/' + list[4].chapter, 'главная не предлагает пробел'); must(!p.errors.length, p.errors[0]);
+  }),
   scenario('Схемы system design: слабая ломается, крепкая засчитана, во всех главах', async () => {
     for (const c of ready) for (const step of lesson(c.id).steps) for (const b of step.blocks.filter((x) => x.kind === 'design')) {
       const all = every(b.choices), good = (p) => judge(b.cases, p).every((r) => r.ok), p = await open(`#/lesson/${c.id}/${step.id}`), box = p.locator('.design');
@@ -132,7 +143,7 @@ const all = [
   }),
   scenario('Неизвестный адрес и будущая глава', async () => { const p = await open('#/lesson/nope'); await p.getByText('Такой главы нет').waitFor(); if (soon) { await p.goto(site.url + '#/lesson/' + soon); await p.getByText('Глава ещё пишется').waitFor(); } await p.goto(site.url + '#/%E0%A4%A'); await p.locator('.hero').waitFor(); must(!p.errors.length, p.errors.join('; ')); }),
   ...[[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']].map(([w, scheme]) => scenario(`A10 все страницы, ширина ${w}, ${scheme}: нет ошибок и прокрутки вбок`, async () => {
-    const p = await open('#/', { w, scheme }), list = ['#/', '#/review', '#/terms', '#/progress', ...ready.flatMap((c) => c.ready.steps.map((s) => `#/lesson/${c.id}/${s.id}`))], wide = [];
+    const p = await open('#/', { w, scheme }), list = ['#/', '#/check', '#/review', '#/terms', '#/progress', ...ready.flatMap((c) => c.ready.steps.map((s) => `#/lesson/${c.id}/${s.id}`))], wide = [];
     for (const h of list) { await p.evaluate((x) => { location.hash = x; }, h); await p.waitForTimeout(120); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wide.push(h); }
     must(!wide.length, 'шире экрана: ' + wide.join(', ')); must(!p.errors.length, p.errors.join('; '));
   })),

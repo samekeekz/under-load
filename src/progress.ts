@@ -7,9 +7,10 @@ export interface State {
   lessons: Record<string, number>; // когда урок решён
   drafts: Record<string, string>;  // код и объяснения ученика
   review: Record<string, Review>;  // «урок/шаг/ключ вопроса»
+  check: Record<string, number>;   // диагностика: глава -> 1 знал, 0 нет
   last?: string;                   // «урок/шаг»
 }
-export const initial = (): State => ({ theme: 'auto', done: {}, quiz: {}, lessons: {}, drafts: {}, review: {} });
+export const initial = (): State => ({ theme: 'auto', done: {}, quiz: {}, lessons: {}, drafts: {}, review: {}, check: {} });
 export const QUIZ_PASS = 80;
 export const GAPS = [1, 7, 30];
 
@@ -26,6 +27,7 @@ export function parseState(data: unknown): State {
   s.done = pickEntries(data.done, num); s.lessons = pickEntries(data.lessons, num);
   s.quiz = pickEntries(data.quiz, (k, v) => num(k, v) && v >= 0 && v <= 100);
   s.drafts = pickEntries(data.drafts, (k, v) => PATH.test(k) && typeof v === 'string');
+  s.check = pickEntries(data.check, (k, v) => PATH.test(k) && (v === 0 || v === 1));
   for (const [k, v] of Object.entries(isObj(data.review) ? data.review : {})) if (PATH.test(k) && isObj(v) && ((v.box === 3 && v.due === '') || ([0, 1, 2].includes(v.box) && isDay(v.due)))) s.review[k] = { due: v.due, box: v.box };
   if (typeof data.last === 'string' && /^[\w-]+\/[\w-]+$/.test(data.last)) s.last = data.last;
   return s;
@@ -51,3 +53,14 @@ export const fixed = (s: Pick<State, 'review' | 'lessons'>, lesson: string) => {
   const mine = Object.keys(s.review).filter((k) => k.startsWith(lesson + '/'));
   return !!s.lessons[lesson] && mine.length > 0 && mine.every((k) => s.review[k].box === 3);
 };
+
+// Диагностика: четыре вопроса на трек. Урок она не закрывает, только подсказывает, с чего начать.
+export type Level = 'сильно' | 'средне' | 'слабо';
+export const level = (right: number): Level => (right >= 4 ? 'сильно' : right >= 2 ? 'средне' : 'слабо');
+export interface Probe { track: string; chapter: string }
+/** Треки от слабых к сильным, при равенстве как в курсе. undefined, пока ответили не на всё. */
+export function advice(check: State['check'], probes: Probe[]) {
+  if (!probes.length || probes.some((p) => !(p.chapter in check))) return;
+  const tracks = [...new Set(probes.map((p) => p.track))];
+  return tracks.map((track, at) => { const mine = probes.filter((p) => p.track === track), right = mine.filter((p) => check[p.chapter]).length; return { track, at, right, level: level(right), missed: mine.filter((p) => !check[p.chapter]).map((p) => p.chapter) }; }).sort((a, b) => a.right - b.right || a.at - b.at);
+}

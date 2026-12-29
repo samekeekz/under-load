@@ -37,6 +37,8 @@ export interface Lab { id: string; track: string; title: string; hook: string; m
 export const course = raw.course as unknown as Track[];
 export const terms = raw.terms as Record<string, Term>;
 export const labs = raw.labs as Lab[];
+export const probes = raw.probes as { track: string; chapter: string }[];
+export const loadProbes = async () => (await import('./generated/check.json')).default as unknown as { track: string; chapter: string; q: Question }[];
 const papers = import.meta.glob<{ default: { html: string } }>('./generated/labs/*.json');
 export const loadLab = async (id: string) => (await papers[`./generated/labs/${id}.json`]?.())?.default;
 export const chapters = course.flatMap((t) => t.chapters.map((c) => ({ ...c, track: t })));
