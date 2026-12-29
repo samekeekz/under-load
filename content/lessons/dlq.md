@@ -49,9 +49,9 @@ min: 40
 ::: task cs
 Допиши `HandleAsync`.
 
-- `TimeoutException` и `IOException` это беда соседа: повторяй на месте, паузы 1, 2, 4, 8, 16 и дальше по 30 секунд. Без предела попыток.
-- Любая другая ошибка это беда сообщения: отправь его в DLQ с причиной и вернись, чтобы партиция пошла дальше.
-- Пока идёт остановка сервиса, ничего в DLQ не отправляй: пусть `OperationCanceledException` выйдет наружу.
+- **Беда соседа**: повторяй на месте, паузы 1, 2, 4, 8, 16 и дальше по 30 секунд, без предела попыток. Это `TimeoutException`, `IOException` и `HttpRequestException`, если ответа не было вовсе или его код 5xx, 408 или 429. Свой таймаут `HttpClient` прячет: бросает `TaskCanceledException`, а `TimeoutException` лежит внутри.
+- **Беда сообщения**: всё остальное, например 404. Отправь его в DLQ с причиной и вернись, чтобы партиция пошла дальше.
+- Сервис останавливают (`stop`): что бы ни упало, в DLQ ничего не отправляй, наружу должно выйти `OperationCanceledException`.
 - Не получилось отправить в DLQ: ошибка должна выйти наружу, иначе сообщение пропадёт.
 --- start
 public record Record(string Key, string Value);
@@ -88,7 +88,11 @@ public class Handler(
                 await work(record, stop);
                 return;
             }
-            catch (Exception e) when (e is TimeoutException or IOException)
+            catch (Exception e) when (stop.IsCancellationRequested)
+            {
+                throw new OperationCanceledException("останавливаемся", e, stop);
+            }
+            catch (Exception e) when (NeighbourIsDown(e))
             {
                 await pause(TimeSpan.FromSeconds(attempt < 5 ? 1 << attempt : 30), stop);
             }
@@ -99,6 +103,15 @@ public class Handler(
             }
         }
     }
+
+    static bool NeighbourIsDown(Exception e) => e switch
+    {
+        TimeoutException or IOException => true,
+        TaskCanceledException { InnerException: TimeoutException } => true,       // свой таймаут HttpClient
+        HttpRequestException { StatusCode: null } => true,                        // до соседа не достучались
+        HttpRequestException { StatusCode: { } code } => (int)code >= 500 || (int)code is 408 or 429,
+        _ => false,
+    };
 }
 --- tests
 var r = new Record("order-41", "{}"); List<string> dead = []; List<double> pauses = []; int calls = 0;
@@ -119,6 +132,12 @@ T.Equal("тогда в DLQ", 1, dead.Count);
 using var stop = new CancellationTokenSource(); 
 T.Equal("остановка во время ожидания", "TaskCanceledException или OperationCanceledException", (await Run(New(n => { if (n == 3) stop.Cancel(); return new TimeoutException(); }), stop.Token)) is "TaskCanceledException" or "OperationCanceledException" ? "TaskCanceledException или OperationCanceledException" : "остановку проглотили");
 T.Equal("при остановке ничего не выбросили", 0, dead.Count);
+HttpRequestException Http(int? code) => new("сосед", null, (System.Net.HttpStatusCode?)code);
+foreach (int? code in new int?[] { null, 503, 429, 408 }) { var said = await Run(New(n => n <= 2 ? Http(code) : null)); T.Check($"HTTP {code?.ToString() ?? "без ответа"}: ждём соседа", said == "готово" && dead.Count == 0 && calls == 3, $"{said}, попыток {calls}, в DLQ {dead.Count}"); }
+T.Equal("HTTP 404: виновато сообщение", "готово", await Run(New(_ => Http(404)))); T.Check("сразу в DLQ", dead.Count == 1 && calls == 1, $"попыток {calls}, в DLQ {dead.Count}");
+T.Equal("таймаут HttpClient это тоже сосед", "готово", await Run(New(n => n <= 2 ? new TaskCanceledException("HttpClient.Timeout", new TimeoutException()) : null))); T.Equal("и в DLQ пусто", 0, dead.Count);
+T.Equal("сорок неудач подряд", "готово", await Run(New(n => n <= 40 ? new TimeoutException() : null))); T.Check("паузы и на сороковой раз от 1 до 30 секунд", pauses.Count == 40 && pauses.All(x => x is >= 1 and <= 30), string.Join(" ", pauses.Where(x => x is < 1 or > 30).Take(3)));
+using var bye = new CancellationTokenSource(); T.Equal("при остановке работа упала с чужой ошибкой", "OperationCanceledException", await Run(New(_ => { bye.Cancel(); return new ObjectDisposedException("соединение"); }), bye.Token)); T.Equal("но сообщение не выброшено", 0, dead.Count);
 T.Equal("DLQ недоступна: ошибка вышла наружу", "InvalidOperationException", await Run(New(_ => new FormatException(), () => Task.FromException(new InvalidOperationException("Kafka лежит")))));
 --- bad
 public record Record(string Key, string Value);
@@ -145,33 +164,49 @@ public class Handler(Func<Record, CancellationToken, Task> work, Func<Record, st
         await deadLetter(record, "долго");
     }
 }
+--- bad
+public record Record(string Key, string Value);
+public class Handler(Func<Record, CancellationToken, Task> work, Func<Record, string, Task> deadLetter, Func<TimeSpan, CancellationToken, Task> pause)
+{
+    static bool Down(Exception e) => e is TimeoutException or IOException || e is TaskCanceledException { InnerException: TimeoutException } || e is HttpRequestException h && (h.StatusCode is null || (int)h.StatusCode >= 500 || (int)h.StatusCode is 408 or 429);
+    public async Task HandleAsync(Record record, CancellationToken stop)
+    {
+        for (int i = 0; ; i++)
+            try { await work(record, stop); return; }
+            catch (Exception e) when (stop.IsCancellationRequested) { throw new OperationCanceledException("", e, stop); }
+            catch (Exception e) when (Down(e)) { await pause(TimeSpan.FromSeconds(Math.Min(30, 1 << i)), stop); }   // 1 << 31 отрицательное
+            catch (Exception e) when (e is not OperationCanceledException) { await deadLetter(record, e.Message); return; }
+    }
+}
 --- hint
-Два `catch` с условием `when`: один для беды соседа, второй для всего остального, кроме отмены.
+Три `catch` с условием `when`: нас останавливают, виноват сосед, виновато сообщение.
 --- hint
 Паузу считай от номера попытки: `1 << attempt`, начиная с шестой 30.
 :::
+
+В настоящем сервисе к бедам соседа добавь базу: `DbException { IsTransient: true }`. Её не было в списке только потому, что в браузере нет базы.
 
 ::: note Пауза и `max.poll.interval.ms`
 Пока ждёшь на месте, вызывай `consumer.Pause(partitions)` и продолжай звать `Consume` с коротким ожиданием. Иначе через пять минут обработчика исключат из группы, и сосед начнёт то же ожидание сначала.
 :::
 
-# topic | Топик повторов
+# topic | Тема повторов
 Иногда ждать на месте дорого: сломан сосед только у части сообщений. Например, не отвечает один банк из пяти. Тогда неудачное сообщение кладут в отдельную тему и пробуют через полминуты, а основная идёт дальше.
 
 ::: predict
-? Событие «оплачен» заказа 41 ушло в топик повторов. Следом в основной теме идёт «возврат» заказа 41. Что случится?
+? Событие «оплачен» заказа 41 ушло в тему повторов. Следом в основной теме идёт «возврат» заказа 41. Что случится?
 - Kafka придержит «возврат»
 + «Возврат» обработают раньше «оплачен»
-- Оба уйдут в топик повторов
+- Оба уйдут в тему повторов
 > Порядок держался на том, что события лежат в одной партиции. Увёл одно, и порядка нет. Нужен порядок: уводи следом **все** события этого ключа, пока первое не решится.
 :::
 
 ::: q
-? Когда топик повторов уместен?
+? Когда тема повторов уместна?
 + Порядок не важен, а сбои касаются части сообщений
 - Всегда, это лучшее правило
 - Когда лежит общая база
-  > Тогда в топик повторов уйдёт всё подряд, и пользы ноль.
+  > Тогда в тему повторов уйдёт всё подряд, и пользы ноль.
 > Письма, картинки, уведомления: идеально. Движение денег по одному счёту: нет.
 :::
 
@@ -183,8 +218,8 @@ public class Handler(Func<Record, CancellationToken, Task> work, Func<Record, st
 1. Пришло оповещение: в DLQ не ноль
 2. По заголовкам видно причину, исходную тему, партицию и смещение
 3. Исправили код или данные
-4. Отправили сообщение обратно в исходную тему
-5. Обработчик принял его, а inbox не дал сделать лишнего
+4. Отправили сообщение обратно в исходную тему, её прочтут **все** группы
+5. Упавший обработчик принял его, а у остальных inbox отсёк повтор
 > Для четвёртого шага заранее напиши маленькую команду. В три часа ночи её писать поздно.
 :::
 
@@ -221,7 +256,7 @@ public class Handler(Func<Record, CancellationToken, Task> work, Func<Record, st
 - База не поднимется
 > Все они не виноваты.
 
-? Что ломает топик повторов?
+? Что ломает тема повторов?
 + Порядок событий одного ключа
 - Хранение сообщений
 - Число партиций

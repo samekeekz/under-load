@@ -40,7 +40,8 @@ export const evalLua: Lua = (script, keys, args, call) => {
   for (const [name, f] of [['call', caller(true)], ['pcall', caller(false)]] as const) { lua.lua_pushcfunction(L, f); lua.lua_setfield(L, -2, to_luastring(name)); }
   lua.lua_setglobal(L, to_luastring('redis'));
   // чего нет в 5.3 и как печатать числа; глобальные переменные Redis запрещает
-  lauxlib.luaL_dostring(L, to_luastring(`unpack = table.unpack; local raw = tostring
+  lauxlib.luaL_dostring(L, to_luastring(`unpack = table.unpack; local raw, format = tostring, string.format
+    string.format = function(p, ...) return format((p:gsub('%%(%d*)d', '%%%1.0f')), ...) end   -- целые в 5.3 короче, чем время в миллисекундах
     tostring = function(v) if type(v) == 'number' and v == math.floor(v) and v < 1e14 and v > -1e14 then return string.format('%d', v) end return raw(v) end
     redis.status_reply = function(s) return {ok = s} end; redis.error_reply = function(s) return {err = s} end
     setmetatable(_G, {__newindex = function(_, k) error('Attempt to modify a readonly table', 2) end, __index = function(_, k) error("Script attempted to access nonexistent global variable '" .. raw(k) .. "'", 2) end})`));

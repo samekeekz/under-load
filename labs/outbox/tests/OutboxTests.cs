@@ -119,11 +119,12 @@ public class OutboxTests : IAsyncLifetime
         Assert.All(seen.GroupBy(x => x.Key), g => Assert.Equal(["order-paid", "order-refunded"], g.Select(x => x.Type)));
     }
 
-    [Fact(DisplayName = "8. Тысяча событий накопилась: разобрали за секунды")]
+    [Fact(DisplayName = "8. Двадцать тысяч событий накопилось: разобрали за секунды")]
     public async Task Backlog()
     {
-        await Sql("insert into outbox (key, type, payload) select (i % 50)::text, 'order-paid', '{}' from generate_series(1, 3000) i");
-        Start(); await Expect(3000, 12);
+        await Sql("insert into outbox (key, type, payload) select (i % 50)::text, 'order-paid', '{}' from generate_series(1, 20000) i");
+        Start(); for (var w = Stopwatch.StartNew(); w.Elapsed.TotalSeconds < 25; await Task.Delay(100)) if (await One<long>("select count(*) from outbox where sent_at is null") == 0) break;
+        Assert.Equal(0L, await One<long>("select count(*) from outbox where sent_at is null")); await Expect(20_000, 10);
     }
 
     [Fact(DisplayName = "9. Отправленное давно удаляется, неотправленное никогда")]
@@ -134,5 +135,13 @@ public class OutboxTests : IAsyncLifetime
         Start(); await Expect(1);
         for (var w = Stopwatch.StartNew(); w.Elapsed.TotalSeconds < 5; await Task.Delay(100)) if (await One<long>("select count(*) from outbox where sent_at < now() - interval '7 days'") == 0) return;
         Assert.Fail("строки, отправленные восемь дней назад, всё ещё в таблице");
+    }
+
+    [Fact(DisplayName = "10. Одно событие больше предела Kafka: остальные ушли по одному разу, а оно не потеряно")]
+    public async Task TooBig()
+    {
+        await Sql("insert into outbox (key, type, payload) select i::text, 'order-paid', case when i = 7 then repeat('x', 1500000) else '{}' end from generate_series(1, 20) i");
+        Start(); await Expect(19); await Task.Delay(3000); await Expect(19);
+        Assert.Equal("7", await One<string>("select string_agg(key, ',') from outbox where sent_at is null"));
     }
 }

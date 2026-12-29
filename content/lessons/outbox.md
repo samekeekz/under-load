@@ -46,9 +46,12 @@ with paid as (
 insert into outbox (type, order_id)
 select 'order-paid', id from paid;
 --- check
-{"code":[["yes","with\\s","Обе записи в одной команде"],["yes","returning","Событие берётся из того, что изменилось"]],"try":[{"name":"Заказ оплачен","sql":"select status from sales where id = 5","rows":"^paid$"},{"name":"Событие одно","sql":"select type, order_id from outbox","rows":"^order-paid \\| 5$"},{"name":"Команду повторили","sql":"@"},{"name":"Второго события нет","sql":"select count(*) from outbox","rows":"^1$"},{"name":"Чужие заказы не тронуты","sql":"select string_agg(status, ',' order by id) from sales where id in (4, 6)","rows":"^paid,new$"}]}
+{"code":[["yes","with\\s","Обе записи в одной команде"],["no",";\\s*(with|update|insert|delete|select|do|commit)\\b","Команда одна: после точки с запятой ничего нет"]],"try":[{"name":"Заказ оплачен","sql":"select status from sales where id = 5","rows":"^paid$"},{"name":"Событие одно","sql":"select type, order_id from outbox","rows":"^order-paid \\| 5$"},{"name":"Команду повторили","sql":"@"},{"name":"Второго события нет","sql":"select count(*) from outbox","rows":"^1$"},{"name":"Чужие заказы не тронуты","sql":"select string_agg(status, ',' order by id) from sales where id in (4, 6)","rows":"^paid,new$"}]}
 --- bad
 with paid as (update sales set status = 'paid' where id = 5 returning id) insert into outbox (type, order_id) select 'order-paid', id from paid;
+--- bad
+with note as (select 1) update sales set status = 'paid' where id = 5 and status = 'new';
+insert into outbox (type, order_id) select 'order-paid', 5 where not exists (select from outbox where order_id = 5);
 --- hint
 Тот же приём, что с inbox: `with paid as (update … returning id) insert into outbox … select … from paid`.
 --- hint

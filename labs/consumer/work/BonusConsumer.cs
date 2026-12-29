@@ -5,14 +5,18 @@ using Npgsql;
 namespace UnderLoad;
 
 public record OrderEvent(Guid EventId, long OrderId, int UserId, string Status, int Bonus);
-public record Settings(string Kafka, string Topic, string DeadLetters, string Group);
+public record Settings(string Kafka, string Topic, string DeadLetters, string Group, int MaxPollMs = 300_000);
 
 /// <summary>Служба бонусов: читает события заказов, помнит статус заказа и начисляет бонусы за оплату.</summary>
 public class BonusConsumer(Settings settings, NpgsqlDataSource db)
 {
     public async Task RunAsync(CancellationToken stop)
     {
-        var config = new ConsumerConfig { BootstrapServers = settings.Kafka, GroupId = settings.Group, AutoOffsetReset = AutoOffsetReset.Earliest };
+        var config = new ConsumerConfig
+        {
+            BootstrapServers = settings.Kafka, GroupId = settings.Group, AutoOffsetReset = AutoOffsetReset.Earliest,
+            MaxPollIntervalMs = settings.MaxPollMs, SessionTimeoutMs = Math.Min(45_000, settings.MaxPollMs),   // тест сжимает срок до шести секунд
+        };
         using var consumer = new ConsumerBuilder<string, string>(config).Build();
         consumer.Subscribe(settings.Topic);
         while (!stop.IsCancellationRequested)

@@ -6,6 +6,7 @@ create table outbox (
   type text not null,                -- order-paid, order-refunded
   payload text not null,
   created_at timestamptz not null default now(),
-  sent_at timestamptz
+  sent_at timestamptz,
+  error text                         -- почему событие не уйдёт никогда; такие разбирает человек
 );
-create index outbox_unsent on outbox (id) where sent_at is null;
+create index outbox_unsent on outbox (id) where sent_at is null and error is null;

@@ -29,7 +29,7 @@ const bound = (s: string) => { const open = s[0] === '(', v = toFloat(open ? s.s
 const within = (min: string, max: string) => { const a = bound(min), b = bound(max); return (s: number) => (a.open ? s > a.v : s >= a.v) && (b.open ? s < b.v : s <= b.v); };
 
 // Минимум слов в команде вместе с её именем; отрицательное число значит «столько или больше», как в таблице команд Redis.
-const ARITY: Record<string, number> = { ping: -1, echo: 2, set: -3, get: 2, mget: -2, mset: -3, setnx: 3, getdel: 2, getset: 3, incr: 2, decr: 2, incrby: 3, decrby: 3, append: 3, strlen: 2, del: -2, unlink: -2, exists: -2, type: 2, expire: -3, pexpire: -3, ttl: 2, pttl: 2, persist: 2, keys: 2, dbsize: 1, flushall: -1, rename: 3, setex: 4,
+const ARITY: Record<string, number> = { ping: -1, hmset: -4, echo: 2, set: -3, get: 2, mget: -2, mset: -3, setnx: 3, getdel: 2, getset: 3, incr: 2, decr: 2, incrby: 3, decrby: 3, append: 3, strlen: 2, del: -2, unlink: -2, exists: -2, type: 2, expire: -3, pexpire: -3, ttl: 2, pttl: 2, persist: 2, keys: 2, dbsize: 1, flushall: -1, rename: 3, setex: 4,
   hset: -4, hsetnx: 4, hget: 3, hmget: -3, hgetall: 2, hincrby: 4, hdel: -3, hlen: 2, hexists: 3, hkeys: 2, hvals: 2, lpush: -3, rpush: -3, lpop: -2, rpop: -2, lrange: 4, llen: 2, ltrim: 4, lindex: 3, lrem: 4, lmove: 5, sadd: -3, srem: -3, sismember: 3, smembers: 2, scard: 2, sinter: -2, sunion: -2, sdiff: -2,
   zadd: -4, zincrby: 4, zscore: 3, zrange: -4, zrevrange: -4, zrangebyscore: -4, zrank: -3, zrevrank: -3, zrem: -3, zcard: 2, zcount: 4, zremrangebyscore: 4, zremrangebyrank: 4, zpopmin: -2, zpopmax: -2, pfadd: -2, pfcount: -2, setbit: 4, getbit: 3, bitcount: -2, object: -2, multi: 1, exec: 1, discard: 1, eval: -3, publish: 3, time: 1,
   xadd: -5, xlen: 2, xrange: -4, xread: -4, xgroup: -2, xreadgroup: -7, xack: -4, xpending: -3, xautoclaim: -6 };
@@ -74,9 +74,9 @@ export class MiniRedis {
   private one(args: string[]): Reply {
     try {
       const name = args[0].toLowerCase(), had = name === 'append' || name === 'setbit' ? this.live(args[1]) : undefined, r = this.run(name, args.slice(1));
-      if (/^(hset|hsetnx|hincrby|sadd|zadd|zincrby|append|setbit)$/.test(name)) {
+      if (/^(hset|hmset|hsetnx|hincrby|sadd|zadd|zincrby|append|setbit)$/.test(name)) {
         const e = this.live(args[1]); if (!e) return r; if (e.value.k === 'string') { if (had || name === 'setbit') e.raw = true; return r; }
-        if ('size' in e.value.v && e.value.v.size > (e.value.k === 'set' && !e.text && [...e.value.v].every(whole) ? 512 : 128) || args.slice(2).some((x) => bytes(x) > 64)) e.big = true;
+        if ('size' in e.value.v && e.value.v.size > (e.value.k === 'set' && !e.text && [...e.value.v].every(whole) ? 512 : e.value.k === 'hash' ? 512 : 128) || args.slice(2).some((x) => bytes(x) > 64)) e.big = true;
         if (e.value.k === 'set' && args.slice(2).some((x) => !whole(x))) e.text = true;
       }
       return r;
@@ -123,6 +123,7 @@ export class MiniRedis {
       case 'strlen': return int(bytes(this.read(key, 'string') ?? ''));
 
       case 'hset': { if (a.length % 2 === 0) fail("ERR wrong number of arguments for 'hset' command"); const h = this.open(key, 'hash', () => new Map()); let n = 0; for (let i = 1; i < a.length; i += 2) { if (!h.has(a[i])) n++; h.set(a[i], a[i + 1]); } return int(n); }
+      case 'hmset': this.run('hset', a); return { t: 'ok', v: 'OK' };
       case 'hsetnx': { const h = this.open(key, 'hash', () => new Map()); if (h.has(a[1])) return int(0); h.set(a[1], a[2]); return int(1); }
       case 'hget': return bulk(this.read(key, 'hash')?.get(a[1]));
       case 'hmget': { const h = this.read(key, 'hash'); return list(a.slice(1).map((f) => h?.get(f))); }

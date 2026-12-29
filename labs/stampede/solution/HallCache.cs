@@ -62,6 +62,7 @@ public class HallCache(IConnectionMultiplexer redis, HallDb db)
 
     async Task<Hit?> ReadAsync(int concertId)
     {
+        if (!redis.IsConnected) return null;   // не ждём таймаута на каждом шаге
         try
         {
             var saved = await cache.StringGetAsync(Key(concertId));
@@ -79,12 +80,14 @@ public class HallCache(IConnectionMultiplexer redis, HallDb db)
     /// <summary>true: замок наш, false: чужой, null: Redis не отвечает, и ждать некого.</summary>
     async Task<bool?> TryLockAsync(int concertId, string me)
     {
+        if (!redis.IsConnected) return null;
         try { return await cache.StringSetAsync(LockKey(concertId), me, LockTime, When.NotExists); }
         catch (Exception e) when (e is RedisException or TimeoutException) { return null; }
     }
 
-    static async Task Quietly(Func<Task> action)
+    async Task Quietly(Func<Task> action)
     {
+        if (!redis.IsConnected) return;
         try { await action(); }
         catch (Exception e) when (e is RedisException or TimeoutException) { }   // кэш это удобство, а не обязанность
     }

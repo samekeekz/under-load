@@ -21,7 +21,7 @@ public class LimiterTests : IAsyncLifetime
             servers.Add(new Limiter(links[i], Limit, Window));
         }
         redis = links[0].GetDatabase();
-        await links[0].GetServers()[0].FlushDatabaseAsync();
+        await links[0].GetServers()[0].FlushDatabaseAsync(); await links[0].GetServers()[0].ConfigResetStatisticsAsync();
     }
     public async Task DisposeAsync()
     {
@@ -31,8 +31,8 @@ public class LimiterTests : IAsyncLifetime
     async Task<Decision[]> Burst(int count, string who) { var all = new List<Decision>(); for (int i = 0; i < count; i++) all.Add(await servers[i % 4].TryAsync(who)); return [.. all]; }
     async Task<HttpClient> Site(Limiter limiter)
     {
-        var app = Api.Build(limiter); app.Urls.Add("http://127.0.0.1:0"); await app.StartAsync(); apps.Add(app);
-        return new HttpClient { BaseAddress = new(app.Urls.First()) };
+        var app = Api.Build(limiter); app.Urls.Add("http://127.0.0.1:0"); if (System.Net.Sockets.Socket.OSSupportsIPv6) app.Urls.Add("http://[::1]:0"); await app.StartAsync(); apps.Add(app);
+        return new HttpClient { BaseAddress = new(app.Urls.First(u => u.Contains("127.0.0.1"))) };
     }
     static HttpRequestMessage Buy(string? user) { var r = new HttpRequestMessage(HttpMethod.Post, "/buy"); if (user is not null) r.Headers.Add("X-User", user); return r; }
 
@@ -53,19 +53,23 @@ public class LimiterTests : IAsyncLifetime
             var all = await Task.WhenAll(Enumerable.Range(0, 200).Select(i => Task.Run(() => servers[i % 4].TryAsync(who))));
             Assert.Equal(Limit, all.Count(d => d.Allowed));
         }
+        var used = (await links[0].GetServers()[0].InfoAsync("commandstats")).SelectMany(g => g).Select(p => p.Key);
+        Assert.True(used.Contains("cmdstat_time"), "часы у серверов расходятся: спроси время у Redis, команда TIME");
     }
 
     [Fact(DisplayName = "3. Где бы ни началась пачка, за любые две секунды проходит не больше пяти")]
     public async Task NoEdge()
     {
-        var passed = new List<DateTime>(); var until = DateTime.UtcNow + 3 * Window;
-        while (DateTime.UtcNow < until) { if ((await servers[passed.Count % 4].TryAsync("edge")).Allowed) passed.Add(DateTime.UtcNow); await Task.Delay(Random.Shared.Next(1, 15)); if (passed.Count % 5 == 4) await Task.Delay(Random.Shared.Next(0, 900)); }
-        foreach (var from in passed)
-        {
-            var inside = passed.Count(t => t >= from && t < from + Window - TimeSpan.FromMilliseconds(60));
-            Assert.True(inside <= Limit, $"за одно окно прошло {inside}");
-        }
-        Assert.True(passed.Count >= 10, $"за шесть секунд прошло всего {passed.Count}: ограничитель слишком строгий");
+        // Окно, которое открывает первый запрос: один, четыре под самый конец и ещё пять сразу после.
+        Assert.Single(await Burst(1, "first"), d => d.Allowed); await Task.Delay(1500);
+        Assert.Equal(4, (await Burst(4, "first")).Count(d => d.Allowed)); await Task.Delay(600);
+        var late = (await Burst(5, "first")).Count(d => d.Allowed); Assert.True(late == 1, $"через 2,1 с после первого должен пройти один, а прошло {late}");
+
+        // Окно по часам: где бы ни была его граница, после пяти подряд две секунды не проходит никто.
+        async Task<int> After(string who) { Assert.All(await Burst(Limit, who), d => Assert.True(d.Allowed)); int extra = 0; for (int i = 0; i < 17; i++) { await Task.Delay(100); if ((await servers[i % 4].TryAsync(who)).Allowed) extra++; } return extra; }
+        var one = After("clock-a"); await Task.Delay(1000); var two = After("clock-b");
+        Assert.True(await one + await two == 0, "граница окна пропустила вторую пятёрку");
+        await Task.Delay(500); Assert.True((await servers[0].TryAsync("clock-b")).Allowed, "две секунды прошли, а всё ещё отказ");
     }
 
     [Fact(DisplayName = "4. RetryAfter честный: подождал столько и прошёл, лишние попытки срок не отодвигают")]
@@ -112,6 +116,9 @@ public class LimiterTests : IAsyncLifetime
         var codes = new List<HttpStatusCode>(); for (int i = 0; i < Limit + 1; i++) codes.Add((await site.SendAsync(Buy(null))).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, codes[^1]);
         Assert.All(codes.Take(Limit), c => Assert.Equal(HttpStatusCode.OK, c));
+        if (apps[^1].Urls.FirstOrDefault(u => u.Contains("[::1]")) is not { } other) return;   // второй адрес на этой же машине
+        using var neighbour = new HttpClient { BaseAddress = new(other) };
+        Assert.True((await neighbour.SendAsync(Buy(null))).IsSuccessStatusCode, "гость с другого адреса не должен платить за соседа");
     }
 
     [Fact(DisplayName = "8. Redis упал: люди проходят, но сервер считает сам, и ответ не ждёт секундами")]
@@ -121,7 +128,8 @@ public class LimiterTests : IAsyncLifetime
         var alone = new Limiter(dead, Limit, Window);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var all = await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => Task.Run(() => alone.TryAsync("alia"))));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1.5), $"ждали {watch.Elapsed.TotalSeconds:f1} с");
+        for (int i = 0; i < 10; i++) await alone.TryAsync("alia");   // и по одному тоже быстро
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1.5), $"ждали {watch.Elapsed.TotalSeconds:f1} с: каждый запрос стоит до таймаута Redis");
         Assert.InRange(all.Count(d => d.Allowed), 1, Limit);
     }
 }

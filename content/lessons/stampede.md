@@ -33,7 +33,7 @@ min: 40
 Допиши `GetAsync`.
 
 - Записи нет или прошёл жёсткий срок: ждём `load`, и сколько бы запросов ни пришло разом, `load` зовём **один раз**.
-- Прошёл мягкий срок: сразу отдаём старое, а в фоне запускаем **одно** обновление.
+- Прошёл только мягкий срок: сразу отдаём старое, а в фоне запускаем **одно** обновление.
 - Обновление упало: продолжаем отдавать старое, следующий запрос попробует снова.
 --- start
 public class SoftCache<T>(Func<Task<T>> load, TimeSpan soft, TimeSpan hard, TimeProvider time)
@@ -105,6 +105,11 @@ await Settle(() => calls >= 4);
 T.Equal("и обновляет", "схема 4", await Ask());
 clock.Now += TimeSpan.FromSeconds(301);
 T.Equal("жёсткий срок вышел: старое не отдаём", "схема 5", await Ask());
+clock.Now += TimeSpan.FromSeconds(301); int was = calls;
+var hard = await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => Task.Run(Ask)));
+T.Equal("жёсткий срок вышел, пришли пятьдесят: база посчитала один раз", 1, calls - was); T.Check("и все получили новое", hard.All(x => x == "схема 6"), string.Join(", ", hard.Distinct()));
+clock.Now += TimeSpan.FromSeconds(301); broken = true;
+T.Equal("жёсткий срок вышел, а база лежит: честная ошибка, а не старое", "ошибка базы", await Ask());
 class Clock : TimeProvider { public DateTimeOffset Now = new(2026, 5, 1, 12, 0, 0, TimeSpan.Zero); public override DateTimeOffset GetUtcNow() => Now; public override long TimestampFrequency => TimeSpan.TicksPerSecond; public override long GetTimestamp() => Now.UtcTicks; }
 --- bad
 public class SoftCache<T>(Func<Task<T>> load, TimeSpan soft, TimeSpan hard, TimeProvider time)
@@ -149,21 +154,20 @@ public class SoftCache<T>(Func<Task<T>> load, TimeSpan soft, TimeSpan hard, Time
 :::
 
 # many | Истекли все сразу
-Вечером скрипт прогрел кэш: 12 000 концертов, у каждого срок десять минут. Всё красиво ровно десять минут.
+Вечером скрипт прогрел кэш: одним запросом достал 12 000 концертов и записал пачкой, каждому срок десять минут. Всё красиво ровно десять минут.
 
 ::: bug
 ? Какая строка готовит следующий шторм?
 ```cs
-foreach (var concert in concerts)
-{
-    var hall = await db.LoadHallAsync(concert.Id);
-    var ttl = TimeSpan.FromMinutes(10);
-    await redis.StringSetAsync($"hall:{concert.Id}", ToJson(hall), ttl);
-}
+var halls = await db.LoadAllHallsAsync();
+var batch = redis.CreateBatch();
+foreach (var hall in halls)
+    _ = batch.StringSetAsync($"hall:{hall.Id}", ToJson(hall), TimeSpan.FromMinutes(10));
+batch.Execute();
 ```
 = 4
 * Когда истекут эти ключи?
-> Записали почти одновременно, истекут почти одновременно. Добавь разброс: `TimeSpan.FromSeconds(600 + Random.Shared.Next(120))`. Ключи истекут в разное время, и база пересчитает их понемногу.
+> Записали за секунду, истекут за секунду. А пересчитывать их будут уже не одним запросом, а двенадцатью тысячами. Добавь разброс: `TimeSpan.FromSeconds(600 + Random.Shared.Next(120))`. Ключи истекут в разное время, и база пересчитает их понемногу.
 :::
 
 ::: q

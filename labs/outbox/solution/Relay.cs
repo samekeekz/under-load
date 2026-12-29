@@ -12,12 +12,20 @@ public class Relay(NpgsqlDataSource db, IProducer<string, string> producer, stri
 
     public async Task RunAsync(CancellationToken stop)
     {
+        var nextCleaning = DateTime.MinValue;
         while (true)
         {
             var sent = 0;
-            try { sent = await SendBatchAsync(stop); }
-            catch (Exception e) when (e is NpgsqlException or KafkaException) { }   // база или Kafka вернутся, строки никуда не денутся
-            if (sent < Batch) await Task.Delay(200, stop);                             // полная пачка: сразу за следующей
+            try
+            {
+                sent = await SendBatchAsync(stop);
+                if (DateTime.UtcNow >= nextCleaning) { await CleanAsync(stop); nextCleaning = DateTime.UtcNow.AddMinutes(1); }
+            }
+            catch (Exception e) when (e is NpgsqlException or KafkaException)   // база или Kafka вернутся, строки никуда не денутся
+            {
+                Console.Error.WriteLine($"outbox: {e.Message}");
+            }
+            if (sent < Batch) await Task.Delay(200, stop);                        // полная пачка: сразу за следующей
         }
     }
 
@@ -31,7 +39,7 @@ public class Relay(NpgsqlDataSource db, IProducer<string, string> producer, stri
             if (!(bool)(await guard.ExecuteScalarAsync(stop))!) return 0;
 
         List<long> ids = []; List<Task<DeliveryResult<string, string>>> flights = [];
-        await using (var read = new NpgsqlCommand($"select id, event_id, key, type, payload from outbox where sent_at is null order by id limit {Batch}", link, tx))
+        await using (var read = new NpgsqlCommand($"select id, event_id, key, type, payload from outbox where sent_at is null and error is null order by id limit {Batch}", link, tx))
         await using (var row = await read.ExecuteReaderAsync(stop))
             while (await row.ReadAsync(stop))
             {
@@ -40,13 +48,28 @@ public class Relay(NpgsqlDataSource db, IProducer<string, string> producer, stri
                 flights.Add(producer.ProduceAsync(topic, new() { Key = row.GetString(2), Value = row.GetString(4), Headers = headers }, stop));
             }
         if (ids.Count == 0) return 0;
-        await Task.WhenAll(flights);   // пометить можно только то, что Kafka подтвердила
 
-        await using var mark = new NpgsqlCommand("update outbox set sent_at = now() where id = any($1)", link, tx) { Parameters = { new() { Value = ids.ToArray() } } };
+        List<long> done = []; KafkaException? down = null;   // пометить можно только то, что Kafka подтвердила
+        for (int i = 0; i < ids.Count && down is null; i++)
+            try { await flights[i]; done.Add(ids[i]); }
+            catch (KafkaException e) when (e.Error.Code is ErrorCode.MsgSizeTooLarge or ErrorCode.InvalidMsg or ErrorCode.InvalidRecord)
+            {
+                // Виновато само событие. Не держим из-за него остальных, но и не прячем.
+                await using var broken = new NpgsqlCommand("update outbox set error = $2 where id = $1", link, tx) { Parameters = { new() { Value = ids[i] }, new() { Value = e.Error.Reason } } };
+                await broken.ExecuteNonQueryAsync(stop);
+            }
+            catch (KafkaException e) { down = e; }           // виновата Kafka: дальше не помечаем, иначе сломаем порядок
+
+        await using var mark = new NpgsqlCommand("update outbox set sent_at = now() where id = any($1)", link, tx) { Parameters = { new() { Value = done.ToArray() } } };
         await mark.ExecuteNonQueryAsync(stop);
-        await using var clean = new NpgsqlCommand("delete from outbox where sent_at < now() - interval '1 day'", link, tx);
-        await clean.ExecuteNonQueryAsync(stop);
         await tx.CommitAsync(stop);
-        return ids.Count;
+        return down is null ? ids.Count : throw down;
+    }
+
+    /// <summary>Раз в минуту, а не после каждой пачки: удаление читает всю таблицу.</summary>
+    async Task CleanAsync(CancellationToken stop)
+    {
+        await using var clean = db.CreateCommand("delete from outbox where sent_at < now() - interval '1 day'");
+        await clean.ExecuteNonQueryAsync(stop);
     }
 }

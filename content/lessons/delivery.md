@@ -45,8 +45,10 @@ min: 50
 
 В первой строке автомат просто не успел сработать ни разу. В последней ноль это везение: могло быть и одно.
 
+Но в .NET автомат умеет и **терять**. Он отмечает запись в тот миг, когда выдал её тебе, а не когда ты закончил. Обработка длится восемь секунд, на пятой автомат зафиксировал, на седьмой процесс убили. Проверил: событие пропало, хотя код самый обычный, без всякого фона.
+
 ::: bug
-? Клиент фиксирует сам, и иногда событие всё-таки **теряется**. Где щель?
+? Здесь теряется не одно событие, а сразу десятки. Какая строка виновата?
 ```cs
 var record = consumer.Consume(stop.Token);
 _ = Task.Run(() => HandleAsync(record.Message));
@@ -55,7 +57,7 @@ if (++count % 1000 == 0)
 ```
 = 2
 * Что отмечает автомат: выданное или сделанное?
-> Автомат фиксирует всё, что **выдал** тебе `Consume`. Работа ушла в фон, смещение зафиксировано, процесс упал: событие потеряно. Отмечать надо сделанное: `EnableAutoOffsetStore = false` и `consumer.StoreOffset(record)` после работы. А фиксирует пусть по-прежнему автомат.
+> Работа ушла в фон, цикл тут же берёт следующую запись, и автомат отмечает их все. Упали: пропало всё, что не успело доделаться. Лекарство для обоих случаев одно, отмечать сделанное: `EnableAutoOffsetStore = false` и `consumer.StoreOffset(record)` после работы. А фиксирует пусть по-прежнему автомат.
 :::
 
 # same | Чтобы повтор ничего не менял
@@ -89,12 +91,15 @@ with fresh as (
 update accounts set bonus = bonus + 50
 where user_id = 1 and exists (select from fresh);
 --- check
-{"code":[["yes","on\\s+conflict","Повтор номера не ошибка, а пустой ответ"]],"try":[{"name":"Бонусы начислены","sql":"select bonus from accounts where user_id = 1","rows":"^150$"},{"name":"Номер события запомнен","sql":"select count(*) from inbox where event_id = 7","rows":"^1$"},{"name":"Событие пришло ещё раз","sql":"@"},{"name":"Бонусы не изменились","sql":"select bonus from accounts where user_id = 1","rows":"^150$"},{"name":"Соседа не тронули","sql":"select bonus from accounts where user_id = 2","rows":"^10$"}]}
+{"code":[["yes","on\\s+conflict","Повтор номера не ошибка, а пустой ответ"],["no","not\\s+(exists|in)","Без проверки «а нет ли уже»: между проверкой и записью влезет второй обработчик"]],"try":[{"name":"Бонусы начислены","sql":"select bonus from accounts where user_id = 1","rows":"^150$"},{"name":"Номер события запомнен","sql":"select count(*) from inbox where event_id = 7","rows":"^1$"},{"name":"Событие пришло ещё раз","sql":"@"},{"name":"Бонусы не изменились","sql":"select bonus from accounts where user_id = 1","rows":"^150$"},{"name":"Соседа не тронули","sql":"select bonus from accounts where user_id = 2","rows":"^10$"}]}
 --- bad
 insert into inbox (event_id) values (7) on conflict do nothing;
 update accounts set bonus = bonus + 50 where user_id = 1;
 --- bad
 update accounts set bonus = 150 where user_id = 1;
+--- bad
+update accounts set bonus = bonus + 50 where user_id = 1 and not exists (select from inbox where event_id = 7);
+insert into inbox (event_id) values (7) on conflict do nothing;
 --- hint
 `insert … on conflict do nothing returning event_id` вернёт строку только в первый раз.
 --- hint
@@ -160,7 +165,7 @@ update accounts set bonus = 150 where user_id = 1;
 + То, что `Consume` уже выдал
 - То, что ты обработал
 - Последнюю запись темы
-> Поэтому работа в фоне и автофиксация вместе теряют события.
+> Поэтому с автофиксацией событие может и потеряться: зафиксировано, но не доделано.
 
 ? Какое действие безопасно повторять без inbox?
 + Записать итоговый статус

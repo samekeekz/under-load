@@ -86,7 +86,7 @@ xautoclaim mail senders w2 30000 0
 xack mail senders 1-1
 xpending mail senders
 --- check
-yes | xautoclaim|xclaim | Письмо забрали у упавшего обработчика
+yes | (xautoclaim|xclaim)\s+mail\s+senders\s+w2\s+30000\b | Забрали у упавшего то, что лежит дольше 30 секунд
 # Зависших писем нет
 xpending mail senders
 = ^1\) \(integer\) 0
@@ -97,6 +97,9 @@ xlen mail
 xack mail senders 1-1
 --- bad
 xautoclaim mail senders w2 30000 0
+--- bad
+xautoclaim mail senders w2 30 0
+xack mail senders 1-1
 --- hint
 `>` значит «дай новое». Зависшие письма уже выданы, новыми они не считаются.
 --- hint
@@ -141,7 +144,7 @@ xautoclaim mail senders w2 30000 0
 :::
 
 ::: bug
-? На одном Redis работало, после переезда в кластер ошибка `CROSSSLOT`. Какая строка?
+? На одном Redis работало, после переезда в кластер ошибка: «Multi-key operations must involve a single slot». Какая строка?
 ```cs
 var cart = await redis.HashGetAllAsync($"cart:{userId}");
 var user = await redis.StringGetAsync($"user:{userId}");
@@ -151,7 +154,7 @@ await tx.ExecuteAsync();
 ```
 = 4
 * В скольких слотах лежат эти два ключа?
-> Одна команда трогает два слота, а они могут быть на разных узлах. Общая часть в фигурных скобках решает дело: `cart:{42}`, `promo:{42}`. Хешируется только то, что в скобках.
+> Одна команда трогает два слота, а они могут быть на разных узлах. Клиент .NET заметил это сам, а сервер ответил бы `CROSSSLOT`. Общая часть в фигурных скобках решает дело: `cart:{42}`, `promo:{42}`. Хешируется только то, что в скобках.
 :::
 
 ::: q

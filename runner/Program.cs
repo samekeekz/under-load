@@ -16,7 +16,7 @@ Console.WriteLine("runner ready");
 public static partial class Runner
 {
     static readonly List<MetadataReference> Refs = [];
-    static readonly CSharpParseOptions Parse = new(LanguageVersion.CSharp14);
+    static readonly CSharpParseOptions Parse = new(LanguageVersion.CSharp14, DocumentationMode.None); // с разбором документации сборка изредка падала на System.Xml
     static readonly SyntaxTree Prelude = CSharpSyntaxTree.ParseText("""
         global using System;
         global using System.Collections.Concurrent;

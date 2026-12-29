@@ -137,6 +137,11 @@ wait 59s
 script k , 2 60000 f
 script k , 2 60000 g
 = \(integer\) 1\n\(integer\) 0$
+# Ещё через секунду ушёл только самый старый, и место снова одно
+wait 1s
+script k , 2 60000 h
+script k , 2 60000 i
+= \(integer\) 1\n\(integer\) 0$
 # Другой человек считается отдельно
 script other , 2 60000 a
 = ^\(integer\) 1$
@@ -157,6 +162,15 @@ local now = t[1] * 1000 + math.floor(t[2] / 1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - ARGV[2])
 if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then return 0 end
 redis.call('ZADD', KEYS[1], now, ARGV[3])
+return 1
+--- bad
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - ARGV[2])
+local n = redis.call('ZCARD', KEYS[1])
+if n >= tonumber(ARGV[1]) then return 0 end
+redis.call('ZADD', KEYS[1], now, ARGV[3])
+if n == 0 then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
 return 1
 --- hint
 Порядок: выбросить старое, посчитать, решить, записать.
@@ -180,10 +194,14 @@ builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
     o.AddPolicy("buy", http => RateLimitPartition.GetTokenBucketLimiter(
-        http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "никто",
+        http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "никто",
         _ => new() { TokenLimit = 10, TokensPerPeriod = 1, ReplenishmentPeriod = TimeSpan.FromSeconds(6), AutoReplenishment = true }));
 });
 ```
+
+::: note Две ловушки в одной строке
+`JwtBearer` по умолчанию переименовывает `sub` в `NameIdentifier`. Напишешь `FindFirst("sub")`, получишь `null`, и все вошедшие молча посчитаются по адресу. А `RemoteIpAddress` за балансировщиком это адрес **балансировщика**, один на всех гостей. Настоящий адрес возвращает `app.UseForwardedHeaders()`. И обязательно перечисли свои прокси в `KnownProxies`: иначе заголовок `X-Forwarded-For` напишет себе любой бот.
+:::
 
 ::: q
 ? Этот код работает на четырёх серверах, балансировщик раздаёт запросы поровну. Сколько запросов подряд пройдёт у одного человека при полном ведре?

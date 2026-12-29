@@ -83,7 +83,7 @@ export function RetrySim({ onGoal }: SimProps) {
       <ol className="fates">{r.fates.map((f) => <li key={f.id} className={f.state}><b>№{f.id}</b><span>{STATE[f.state]}</span><span className="muted">{f.state === 'stuck' || f.state === 'behind' ? '' : `${f.at}-я секунда`}</span></li>)}</ol>
       <p className="verdict" aria-live="polite">Здоровых обработано <b>{r.healthy} из {trouble === 'poison' ? COUNT - 1 : COUNT}</b>, последнее на {r.last}-й секунде.{!r.order && ` Событие №${TWINS[1]} того же заказа прошло без №${TWINS[0]}: порядок нарушен.`}</p>
       <ul className="goals"><li className={met.includes('stop') ? 'ok' : ''}>Останови всю партицию навсегда</li><li className={met.includes('bury') ? 'ok' : ''}>Отправь в DLQ сообщения, с которыми всё в порядке</li></ul>
-      <p className="small muted">Расчёт: попытка длится секунду, паузы 1, 2, 4, 8 секунд, топик повторов ждёт 30. №{TWINS[0]} и №{TWINS[1]} про один заказ.</p>
+      <p className="small muted">Расчёт: попытка длится секунду, паузы 1, 2, 4, 8 секунд, тема повторов ждёт 30. №{TWINS[0]} и №{TWINS[1]} про один заказ.</p>
     </div>
   );
 }

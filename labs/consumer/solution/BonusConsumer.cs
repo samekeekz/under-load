@@ -6,7 +6,7 @@ using Npgsql;
 namespace UnderLoad;
 
 public record OrderEvent(Guid EventId, long OrderId, int UserId, string Status, int Bonus);
-public record Settings(string Kafka, string Topic, string DeadLetters, string Group);
+public record Settings(string Kafka, string Topic, string DeadLetters, string Group, int MaxPollMs = 300_000);
 
 /// <summary>Служба бонусов: читает события заказов, помнит статус заказа и начисляет бонусы за оплату.</summary>
 public class BonusConsumer(Settings settings, NpgsqlDataSource db)
@@ -19,10 +19,12 @@ public class BonusConsumer(Settings settings, NpgsqlDataSource db)
         {
             BootstrapServers = settings.Kafka, GroupId = settings.Group, AutoOffsetReset = AutoOffsetReset.Earliest,
             PartitionAssignmentStrategy = PartitionAssignmentStrategy.CooperativeSticky,
+            MaxPollIntervalMs = settings.MaxPollMs, SessionTimeoutMs = Math.Min(45_000, settings.MaxPollMs),
             EnableAutoOffsetStore = false,   // автомат фиксирует только то, что мы сами отметили сделанным
         };
-        using var consumer = new ConsumerBuilder<string, string>(config).Build();
-        using var dead = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = settings.Kafka, Acks = Acks.All, EnableIdempotence = true }).Build();
+        // Байты, а не строки: сломанное сообщение должно попасть в DLQ ровно таким, каким пришло.
+        using var consumer = new ConsumerBuilder<byte[], byte[]>(config).Build();
+        using var dead = new ProducerBuilder<byte[], byte[]>(new ProducerConfig { BootstrapServers = settings.Kafka, Acks = Acks.All, EnableIdempotence = true }).Build();
         consumer.Subscribe(settings.Topic);
         try
         {
@@ -31,7 +33,8 @@ public class BonusConsumer(Settings settings, NpgsqlDataSource db)
                 var record = consumer.Consume(100);
                 if (record is null) continue;
                 await HandleUntilDoneAsync(consumer, dead, record, stop);
-                consumer.StoreOffset(record);
+                // Пока мы ждали базу, партицию могли отдать соседу. Тогда отмечать нечего: он прочитает событие сам.
+                if (consumer.Assignment.Contains(record.TopicPartition)) consumer.StoreOffset(record);
             }
         }
         catch (OperationCanceledException) { }   // остановка: недоделанное не отмечено и придёт снова
@@ -39,7 +42,7 @@ public class BonusConsumer(Settings settings, NpgsqlDataSource db)
     }
 
     /// <summary>Возвращается, когда событие обработано или лежит в DLQ. Пока лежит база, ждёт.</summary>
-    async Task HandleUntilDoneAsync(IConsumer<string, string> consumer, IProducer<string, string> dead, ConsumeResult<string, string> record, CancellationToken stop)
+    async Task HandleUntilDoneAsync(IConsumer<byte[], byte[]> consumer, IProducer<byte[], byte[]> dead, ConsumeResult<byte[], byte[]> record, CancellationToken stop)
     {
         for (int attempt = 0; ; attempt++)
         {
@@ -49,7 +52,7 @@ public class BonusConsumer(Settings settings, NpgsqlDataSource db)
                 await HandleAsync(e, stop);
                 return;
             }
-            catch (NpgsqlException e) when (e.IsTransient || e.InnerException is TimeoutException or IOException)
+            catch (NpgsqlException e) when (DatabaseIsToBlame(e))
             {
                 await WaitAsync(consumer, TimeSpan.FromMilliseconds(Math.Min(5000, 200 << Math.Min(attempt, 5))), stop);
             }
@@ -64,15 +67,19 @@ public class BonusConsumer(Settings settings, NpgsqlDataSource db)
         }
     }
 
+    // Кроме обрывов и таймаутов: запрос прервали по statement_timeout (57014), после переключения база стала только для чтения (25006).
+    static bool DatabaseIsToBlame(NpgsqlException e) =>
+        e.IsTransient || e.InnerException is TimeoutException or IOException || e is PostgresException { SqlState: "57014" or "25006" };
+
     /// <summary>Ждём, но продолжаем звать Consume: иначе группа решит, что мы зависли.</summary>
-    static async Task WaitAsync(IConsumer<string, string> consumer, TimeSpan time, CancellationToken stop)
+    static async Task WaitAsync(IConsumer<byte[], byte[]> consumer, TimeSpan time, CancellationToken stop)
     {
-        var mine = consumer.Assignment; consumer.Pause(mine);
-        try
+        for (var until = DateTime.UtcNow + time; DateTime.UtcNow < until; await Task.Delay(50, stop))
         {
-            for (var until = DateTime.UtcNow + time; DateTime.UtcNow < until; await Task.Delay(50, stop)) consumer.Consume(0);
+            consumer.Pause(consumer.Assignment);   // каждый раз заново: сосед ушёл, и его партиции пришли к нам без паузы
+            if (consumer.Consume(0) is { } early) consumer.Seek(early.TopicPartitionOffset);   // успели прочитать лишнее: вернёмся к нему
         }
-        finally { consumer.Resume(consumer.Assignment.Intersect(mine)); }
+        consumer.Resume(consumer.Assignment);
     }
 
     async Task HandleAsync(OrderEvent e, CancellationToken stop)

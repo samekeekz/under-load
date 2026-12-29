@@ -84,13 +84,14 @@ public class HallCacheTests : IAsyncLifetime
         Assert.True(ttls.Max() - ttls.Min() > ttls.Max() * 0.05, $"сроки от {ttls.Min():f0} до {ttls.Max():f0} с: слишком близко");
     }
 
-    [Fact(DisplayName = "7. Redis недоступен: сайт работает, а к базе идёт не больше десяти запросов разом")]
+    [Fact(DisplayName = "7. Redis недоступен: сайт отвечает быстро, а к базе идёт не больше десяти запросов разом")]
     public async Task RedisDown()
     {
         using var dead = await ConnectionMultiplexer.ConnectAsync("127.0.0.1:16399,abortConnect=false,connectTimeout=300,syncTimeout=300,asyncTimeout=300");
         var alone = new HallCache(dead, db); db.Delay = TimeSpan.FromMilliseconds(30);
         for (int i = 1; i <= 80; i++) db.Left[i] = i;
-        var halls = await Task.WhenAll(Enumerable.Range(1, 80).Select(i => Task.Run(() => alone.GetAsync(i, default)))).WaitAsync(TimeSpan.FromSeconds(12));
+        var watch = System.Diagnostics.Stopwatch.StartNew(); var halls = await Task.WhenAll(Enumerable.Range(1, 80).Select(i => Task.Run(() => alone.GetAsync(i, default)))).WaitAsync(TimeSpan.FromSeconds(12));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1.2), $"ждали {watch.Elapsed.TotalSeconds:f1} с: каждый шаг стоял до таймаута Redis");
         Assert.Equal(Enumerable.Range(1, 80), halls.Select(h => h!.Left));
         Assert.True(db.Peak <= 10, $"разом в базе было {db.Peak}");
     }
@@ -105,5 +106,16 @@ public class HallCacheTests : IAsyncLifetime
         Assert.All(rest, h => Assert.Equal(100, h!.Left));
         try { await leaver; } catch (OperationCanceledException) { }
         Assert.True(db.Queries <= 2, $"запросов к базе: {db.Queries}");
+    }
+
+    [Fact(DisplayName = "9. Расчёт затянулся, замок уже чужой: чужой не снят")]
+    public async Task NotMyLock()
+    {
+        db.Delay = TimeSpan.FromSeconds(1);
+        var slow = Task.Run(() => servers[0].GetAsync(1, default));
+        for (var until = DateTime.UtcNow.AddSeconds(1); !await redis.KeyExistsAsync(HallCache.LockKey(1)); await Task.Delay(10)) Assert.True(DateTime.UtcNow < until, "замок в Redis так и не появился");
+        await redis.StringSetAsync(HallCache.LockKey(1), "другой-сервер", TimeSpan.FromSeconds(30));   // наш срок вышел, замок взял сосед
+        await slow; await Task.Delay(100);
+        Assert.Equal("другой-сервер", (string?)await redis.StringGetAsync(HallCache.LockKey(1)));
     }
 }
