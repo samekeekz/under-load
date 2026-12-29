@@ -160,7 +160,7 @@ wire shop > api | с ключом | key=client
 wire shop > api | | key=none/hash
 wire api > db
 wire db > book | | money=ledger
-wire db ~> work | outbox | call=after
+wire db ~> work | | call=after
 wire work > bank | | call=after
 wire api > bank | в транзакции | call=inside
 wire bank ~> api | | call=after

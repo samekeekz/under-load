@@ -1,7 +1,8 @@
 // Сценарии сайта на собранном dist/, без заголовков и из подпапки, как на GitHub Pages. Номера A… из CONTRACT-K1.md.
 import fs from 'node:fs';
 import path from 'node:path';
-import { finish, must, open, ready, saved, scenario, site, write } from './ui-kit.mjs';
+import { finish, must, open, ready, saved, scenario, site, write, lesson } from './ui-kit.mjs';
+import { every, judge } from '../src/blocks/design.model.ts';
 import course from '../content/course.mjs';
 
 const soon = course.flatMap((t) => t.chapters).find((c) => !fs.existsSync(path.resolve(import.meta.dirname, `../content/lessons/${c.id}.md`)))?.id; // первая ненаписанная глава, если такие ещё есть
@@ -97,6 +98,27 @@ const all = [
     p = await open('#/lesson/resilience/case'); await pick(p, 'Защита', 'предохранитель'); await goals(p, 2);
     p = await open('#/lesson/saga/case'); for (const n of ['просто три вызова', 'с записью шага', 'с записью и ключом']) { await pick(p, 'Как написан код', n); for (const b of await p.locator('.code-steps button').all()) await b.click(); } await goals(p, 3);
     p = await open('#/lesson/kubernetes/case'); await pick(p, /livenessProbe/, 'сам жив'); await pick(p, /readinessProbe/, 'сам жив'); await goals(p, 2);
+  }),
+  scenario('Симуляторы масштабирования: цели достижимы руками', async () => {
+    const goals = async (p, n) => { await p.waitForFunction((n) => document.querySelectorAll('.goals li').length === n && document.querySelectorAll('.goals li.ok').length === n, n, { timeout: 8000 }); }, dial = (p, name, v) => p.locator('.sim .slider', { hasText: name }).locator('input').fill(String(v));
+    const pick = (p, group, name) => p.getByRole('group', { name: group }).getByRole('button', { name, exact: true }).click();
+    let p = await open('#/lesson/latency/queue').then(async (x) => { if (!(await x.locator('.sim').count())) await x.goto(site.url + '#/lesson/latency/' + lesson('latency').steps.find((s) => s.blocks.some((b) => b.name === 'queue')).id); return x; });
+    await pick(p, 'Дела', 'разные, в среднем 10 мс'); await dial(p, 'Нагрузка', 98); await pick(p, 'Дела', 'одно из ста по 200 мс'); await dial(p, 'Нагрузка', 90); await pick(p, 'Обработчиков (нагрузка на каждого та же)', '8'); await pick(p, 'Дела', 'разные, в среднем 10 мс'); await goals(p, 2);
+    const at = (id, sim) => open(`#/lesson/${id}/${lesson(id).steps.find((s) => s.blocks.some((b) => b.name === sim)).id}`);
+    p = await at('balancing', 'balance'); await pick(p, 'Кому отдать запрос', 'самому свободному'); await pick(p, 'Сервер 1', 'мгновенно отвечает 500'); await pick(p, 'Выводить того, кто ошибается', 'да, на 30 секунд'); await pick(p, 'Сервер 1', 'впятеро медленнее'); await goals(p, 3);
+    p = await at('replication', 'reads'); await dial(p, 'Копия Б отстаёт', 5); await pick(p, 'Откуда читаем', 'копия не старше моей записи'); await goals(p, 2);
+    p = await at('sharding', 'ring'); await dial(p, 'Было серверов', 4); await pick(p, 'Как выбираем сервер для ключа', 'кольцо'); await pick(p, 'Точек на кольце у каждого сервера', '200'); await goals(p, 2);
+    p = await at('consensus', 'raft'); for (const n of [1, 2]) await pick(p, `Где узел ${n}`, 'справа'); await p.getByRole('button', { name: 'Записать справа' }).click(); await p.getByRole('button', { name: 'Записать слева' }).click(); for (const n of [1, 2]) await pick(p, `Где узел ${n}`, 'слева'); for (const n of [3, 4, 5]) await pick(p, `Где узел ${n}`, 'упал'); await goals(p, 3);
+    p = await at('backpressure', 'shed'); await dial(p, 'Приходит', 200); await pick(p, 'Что делать с лишними', 'короткая очередь, покупки вперёд'); await goals(p, 2);
+    p = await at('capacity', 'plan'); await dial(p, 'Людей в день', 2); await dial(p, 'Запросов на человека', 10); await dial(p, 'Пик выше', 30); await dial(p, 'Процессора на запрос', 1); await dial(p, 'Людей в день', 3); await goals(p, 2);
+  }),
+  scenario('Схемы system design: слабая ломается, крепкая засчитана, во всех главах', async () => {
+    for (const c of ready) for (const step of lesson(c.id).steps) for (const b of step.blocks.filter((x) => x.kind === 'design')) {
+      const all = every(b.choices), good = (p) => judge(b.cases, p).every((r) => r.ok), p = await open(`#/lesson/${c.id}/${step.id}`), box = p.locator('.design');
+      const build = async (picks) => { for (const [i, ch] of b.choices.entries()) { const html = ch.options.find((o) => o.id === picks[ch.id]).text, set = box.locator('fieldset').nth(i), n = await set.locator('.option').evaluateAll((els, html) => { const d = document.createElement('div'); d.innerHTML = html; return els.findIndex((e) => e.textContent === d.textContent); }, html); await set.locator('.option input').nth(n).check(); } await box.getByRole('button', { name: 'Испытать схему' }).click(); };
+      await build(all.find((x) => !good(x))); await box.getByText('Сломалось').waitFor(); must(await box.locator('.trials li.bad').count() > 0 && !(await box.locator('.badge').count()), c.id + ': слабая схема засчитана');
+      await build(all.find(good)); await box.getByText('Выдержала все').waitFor(); await box.locator('.badge').waitFor(); must(await box.locator('.trials li.bad').count() === 0, c.id + ': испытания'); must(!p.errors.length, c.id + ': ' + p.errors[0]); await p.context().close();
+    }
   }),
   scenario('Задание GraphQL: заготовка не проходит, решение засчитано, журнал обращений виден', async () => {
     const p = await open('#/lesson/gqlexec/tree'); await p.getByRole('button', { name: 'Запустить' }).first().click(); await p.locator('.output', { hasText: 'обращений' }).first().waitFor({ timeout: 15000 });

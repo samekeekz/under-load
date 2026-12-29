@@ -19,6 +19,7 @@ min: 60
 Оценка нужна не точная, а **верная по порядку**: сотня, тысяча или сто тысяч. От порядка зависит схема, а от второй цифры не зависит ничего.
 
 ::: sim plan
+Подвигай числа и посмотри, какое из них сильнее всего меняет число серверов. Потом выполни обе цели.
 :::
 
 Приёмы, чтобы считать в уме:
@@ -275,18 +276,6 @@ var scenario = Scenario.Create("афиша", async context =>
 «Нагрузочный тест, который не врёт»: пишешь генератор открытой нагрузки, ищешь им предел, а потом чинишь магазин, пока он не выдержит 300 страниц в секунду. Docker не нужен.
 :::
 
-# sources | Куда копать дальше
-::: sources
-инструмент | en | Napkin Math | https://github.com/sirupsen/napkin-math | Сколько занимает прочитать, сходить, сжать. Таблица и программа, чтобы замерить у себя.
-статья | en | The USE Method, Брендан Грегг | https://www.brendangregg.com/usemethod.html | Для каждого ресурса три вопроса: загрузка, очередь, ошибки. Так ищут самый тесный.
-книга | en | Non-Abstract Large System Design, глава SRE Workbook | https://sre.google/workbook/non-abstract-design/ | Google считает систему на салфетке по шагам, от одного сервера до сотен.
-документация | en | Виды нагрузки в NBomber | https://nbomber.com/docs/nbomber/load-simulation | Открытая и закрытая нагрузка в инструменте для .NET.
-документация | en | Постоянный поток запросов в k6 | https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/ | То же самое в k6, если тест пишут не на C#.
-статья | en | Universal Scalability Law, Нил Гюнтер | https://www.perfdynamics.com/Manifesto/USLscalability.html | Откуда берётся горб: почему с какого-то числа серверов становится хуже.
-видео | ru | Теория и практика нагрузочного тестирования, Алексей Рагозин | https://www.youtube.com/watch?v=KxlbwLVrujU | 45 минут о том, как не обмануть себя результатом.
-видео | ru | Открытая и закрытая модели нагрузки: Gatling, k6 и Locust | https://www.youtube.com/watch?v=g7kGQX-4W1I | Полтора часа практики на трёх инструментах.
-:::
-
 # quiz | Квиз
 ::: quiz
 ? Миллион человек в день по 30 запросов. Сколько это в среднем в секунду?
@@ -324,4 +313,16 @@ var scenario = Scenario.Create("афиша", async context =>
 + Чтобы увидеть то, что копится: память, таблицы, соединения
 - Чтобы прогреть кэш перед настоящим тестом
 > Утечка в мегабайт за минуту на десятиминутном тесте не видна, а за сутки это полтора гигабайта.
+:::
+
+# more | Куда копать дальше
+::: sources
+инструмент | en | Napkin Math | https://github.com/sirupsen/napkin-math | Сколько занимает прочитать, сходить, сжать. Таблица и программа, чтобы замерить у себя.
+статья | en | The USE Method, Брендан Грегг | https://www.brendangregg.com/usemethod.html | Для каждого ресурса три вопроса: загрузка, очередь, ошибки. Так ищут самый тесный.
+книга | en | Non-Abstract Large System Design, глава SRE Workbook | https://sre.google/workbook/non-abstract-design/ | Google считает систему на салфетке по шагам, от одного сервера до сотен.
+документация | en | Виды нагрузки в NBomber | https://nbomber.com/docs/nbomber/load-simulation | Открытая и закрытая нагрузка в инструменте для .NET.
+документация | en | Постоянный поток запросов в k6 | https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/ | То же самое в k6, если тест пишут не на C#.
+статья | en | Universal Scalability Law, Нил Гюнтер | https://www.perfdynamics.com/Manifesto/USLscalability.html | Откуда берётся горб: почему с какого-то числа серверов становится хуже.
+видео | ru | Теория и практика нагрузочного тестирования, Алексей Рагозин | https://www.youtube.com/watch?v=KxlbwLVrujU | 45 минут о том, как не обмануть себя результатом.
+видео | ru | Открытая и закрытая модели нагрузки: Gatling, k6 и Locust | https://www.youtube.com/watch?v=g7kGQX-4W1I | Полтора часа практики на трёх инструментах.
 :::

@@ -15,6 +15,7 @@ min: 55
 
 # sim | Кому отказать
 ::: sim shed
+Подними нагрузку вдвое выше сил и перебери четыре способа. Найди тот, при котором не потеряна ни одна покупка.
 :::
 
 ::: q
@@ -268,17 +269,6 @@ async Task SaveAsync()          // пишет в базу
 > Сначала не дам очереди расти: предел одновременных запросов и короткая очередь, лишним сразу `503` с `Retry-After`, до базы и до разбора тела. Внутри предела у покупок свои места, афиша их не займёт. Предел подстраивается по времени ответа, потому что посчитанный в прошлом месяце уже врёт. Параллельно упрощаю ответы: рекомендации общие, остаток из кэша. Тогда втрое больше людей обслужены хуже, но обслужены. И проверяю клиентов: пауза между повторами растёт, а бюджет повторов ограничен, иначе отказы сами станут нагрузкой. Новые серверы поднимаю тоже, но они приедут через минуты, а пережить надо первые.
 :::
 
-# sources | Куда копать дальше
-::: sources
-статья | ru | Сброс нагрузки во избежание перегрузок, Amazon | https://aws.amazon.com/ru/builders-library/using-load-shedding-to-avoid-overload/ | Почему полезная работа падает раньше, чем сервер. Рассказ инженера Amazon, на русском.
-книга | en | Handling Overload, глава SRE Book | https://sre.google/sre-book/handling-overload/ | Четыре уровня важности запроса у Google и отказ на стороне клиента.
-статья | en | Fail at Scale, Бен Маурер, Facebook | https://queue.acm.org/detail.cfm?id=2839461 | Очередь, которая под нагрузкой сама начинает брать последних.
-видео | en | Stop Rate Limiting! Capacity Management Done Right | https://www.youtube.com/watch?v=m64SWl9bfvk | 42 минуты о том, почему считать надо одновременные запросы, а не запросы в секунду.
-видео | en | Metastable Failures in the Wild, OSDI | https://www.youtube.com/watch?v=8iMlUcmyHAc | Перегрузка ушла, а сервис лежит. Разбор настоящих аварий за 15 минут.
-инструмент | en | Netflix concurrency-limits | https://github.com/Netflix/concurrency-limits | Предел, который подстраивается сам. Сравни алгоритмы со своим.
-документация | ru | Ограничение скорости в ASP.NET Core | https://learn.microsoft.com/ru-ru/aspnet/core/performance/rate-limit | `AddConcurrencyLimiter`, очереди, разбиение на части.
-:::
-
 # quiz | Квиз
 ::: quiz
 ? Приходит чуть больше, чем сервер успевает, очередь без предела. Чем кончится?
@@ -316,4 +306,15 @@ async Task SaveAsync()          // пишет в базу
 - Поиск
 + Оплату
 > Ради неё всё остальное и отключали.
+:::
+
+# more | Куда копать дальше
+::: sources
+статья | ru | Сброс нагрузки во избежание перегрузок, Amazon | https://aws.amazon.com/ru/builders-library/using-load-shedding-to-avoid-overload/ | Почему полезная работа падает раньше, чем сервер. Рассказ инженера Amazon, на русском.
+книга | en | Handling Overload, глава SRE Book | https://sre.google/sre-book/handling-overload/ | Четыре уровня важности запроса у Google и отказ на стороне клиента.
+статья | en | Fail at Scale, Бен Маурер, Facebook | https://queue.acm.org/detail.cfm?id=2839461 | Очередь, которая под нагрузкой сама начинает брать последних.
+видео | en | Stop Rate Limiting! Capacity Management Done Right | https://www.youtube.com/watch?v=m64SWl9bfvk | 42 минуты о том, почему считать надо одновременные запросы, а не запросы в секунду.
+видео | en | Metastable Failures in the Wild, OSDI | https://www.youtube.com/watch?v=8iMlUcmyHAc | Перегрузка ушла, а сервис лежит. Разбор настоящих аварий за 15 минут.
+инструмент | en | Netflix concurrency-limits | https://github.com/Netflix/concurrency-limits | Предел, который подстраивается сам. Сравни алгоритмы со своим.
+документация | ru | Ограничение скорости в ASP.NET Core | https://learn.microsoft.com/ru-ru/aspnet/core/performance/rate-limit | `AddConcurrencyLimiter`, очереди, разбиение на части.
 :::

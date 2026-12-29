@@ -8,7 +8,7 @@ const number = (s: string) => Number(s.replace(/[^\d.,-]/g, '').replace(',', '.'
 const same = (a: string, b: string): boolean => { const near = b.match(/^(.+) ±([\d.]+)(%?)$/); if (!near) return exact(a, b); const x = number(a), y = number(near[1]); return Math.abs(x - y) <= (near[3] ? (Math.abs(y) * +near[2]) / 100 : +near[2]) + 1e-9; };
 const exact = (a: string, b: string) => norm(a) === norm(b) || (/^-?\d+$/.test(norm(b)) && norm(a).replace(/ /g, '') === norm(b));
 // Порядок вариантов зависит от вопроса и попытки, а не от записи в уроке.
-function order(n: number, seed: number) {
+export function order(n: number, seed: number) {
   const xs = Array.from({ length: n }, (_, i) => i); let h = seed;
   for (let i = n - 1; i > 0; i--) { h = Math.imul(h ^ (h >>> 15), 2246822519) + 97; const j = (h >>> 0) % (i + 1); [xs[i], xs[j]] = [xs[j], xs[i]]; }
   return xs;

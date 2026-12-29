@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { Block } from '../content';
 import { Inline, plural } from '../ui/Html';
+import { order } from './Question';
 import { TALL, WIDE, box, judge, match, open, span, type Node, type Picks, type Wire } from './design.model';
 
 type P = { block: Extract<Block, { kind: 'design' }>; done: boolean; onDone: () => void };
@@ -23,6 +24,7 @@ function Scheme({ all, nodes, ghosts, wires, tall, label }: { all: Node[]; nodes
 // Собери систему: решения меняют схему, испытания проверяют её на прочность.
 export function DesignView({ block, done, onDone }: P) {
   const [picks, setPicks] = useState<Picks>({}), [shown, setShown] = useState(false), [tries, setTries] = useState(0), name = useId();
+  const choices = useMemo(() => block.choices.map((c) => ({ ...c, options: order(c.options.length, [...c.text].reduce((h, x) => (h * 31 + x.codePointAt(0)!) | 0, 7) >>> 0).map((i) => c.options[i]) })), [block]);
   const left = block.choices.filter((c) => !picks[c.id]).length, res = shown ? judge(block.cases, picks) : [], broke = res.filter((r) => !r.ok).length;
   const nodes = block.nodes.filter((n) => match(n.when, picks)), has = new Set(nodes.map((n) => n.id)), wires = block.wires.filter((x) => match(x.when, picks) && has.has(x.from) && has.has(x.to));
   const taken = new Set(nodes.map((n) => `${n.col},${n.row}`)), ghosts = block.nodes.filter((n) => { const at = `${n.col},${n.row}`; return !has.has(n.id) && open(n.when, picks) && !taken.has(at) && taken.add(at); });
@@ -35,7 +37,7 @@ export function DesignView({ block, done, onDone }: P) {
         <Scheme all={block.nodes} nodes={nodes} ghosts={ghosts} wires={wires} tall={false} label={label} /><Scheme all={block.nodes} nodes={nodes} ghosts={ghosts} wires={wires} tall label={label} />
         {wires.some((x) => x.event) && <p className="small muted">Пунктир это событие: отправил и не ждёшь ответа.</p>}
       </div>
-      <div className="choices">{block.choices.map((c) => (
+      <div className="choices">{choices.map((c) => (
         <fieldset key={c.id}><legend><Inline html={c.text} /></legend><div className="options">{c.options.map((o) => <label key={o.id} className={`option ${picks[c.id] === o.id ? 'on' : ''}`}><input type="radio" name={name + c.id} checked={picks[c.id] === o.id} onChange={() => { setPicks({ ...picks, [c.id]: o.id }); setShown(false); }} /><span><Inline html={o.text} /></span></label>)}</div></fieldset>
       ))}</div>
       <p className="row"><button type="button" className="btn primary" disabled={left > 0 || shown} onClick={test}>Испытать схему</button><span className="small muted">{left > 0 ? `Осталось решить: ${left}` : shown ? `Попытка ${tries}` : 'Всё выбрано, можно ломать.'}</span></p>
