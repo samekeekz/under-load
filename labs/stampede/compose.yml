@@ -1,3 +1,4 @@
+name: under-load-stampede
 services:
   redis:
     image: redis:7

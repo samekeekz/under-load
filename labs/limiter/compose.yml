@@ -1,3 +1,4 @@
+name: under-load-limiter
 services:
   redis:
     image: redis:7

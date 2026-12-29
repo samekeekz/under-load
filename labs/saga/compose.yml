@@ -1,0 +1,7 @@
+name: under-load-saga
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: lab }
+    ports: ["127.0.0.1:15432:5432"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"], interval: 1s, retries: 30 }
