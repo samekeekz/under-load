@@ -27,6 +27,7 @@ public static partial class Runner
         global using System.Threading;
         global using System.Threading.Channels;
         global using System.Threading.Tasks;
+        global using Microsoft.Extensions.DependencyInjection;
 
         /// Проверки заданий. Результаты идут мимо консоли, поэтому печать ученика не может их вытеснить.
         public static class T

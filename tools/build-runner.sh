@@ -16,8 +16,10 @@ root=$(dirname "$(readlink -f "$(command -v "$DOTNET")")")
 pack=$(ls -d "$root"/packs/Microsoft.NETCore.App.Ref/10.* | sort -V | tail -1)
 ver=$(basename "$pack")
 mkdir -p "public/cs/refs/$ver"
-for n in System.Runtime System.Console System.Linq System.Linq.Expressions System.Linq.AsyncEnumerable System.Collections System.Collections.Concurrent System.Collections.Immutable System.Collections.Specialized System.ObjectModel System.Threading System.Threading.Thread System.Threading.ThreadPool System.Threading.Overlapped System.Threading.Tasks System.Threading.Tasks.Parallel System.Threading.Channels System.Text.Json System.Text.RegularExpressions System.Text.Encoding.Extensions System.Memory System.Runtime.Extensions System.Runtime.InteropServices System.Runtime.Numerics System.Security.Cryptography System.Diagnostics.DiagnosticSource System.ComponentModel.Primitives System.Diagnostics.Process; do
+for n in System.Runtime System.Console System.Linq System.Linq.Expressions System.Linq.AsyncEnumerable System.Collections System.Collections.Concurrent System.Collections.Immutable System.Collections.Specialized System.ObjectModel System.Threading System.Threading.Thread System.Threading.ThreadPool System.Threading.Overlapped System.Threading.Tasks System.Threading.Tasks.Parallel System.Threading.Channels System.Text.Json System.Text.RegularExpressions System.Text.Encoding.Extensions System.Memory System.Runtime.Extensions System.Runtime.InteropServices System.Runtime.Numerics System.Security.Cryptography System.Diagnostics.DiagnosticSource System.ComponentModel System.ComponentModel.Primitives System.Diagnostics.Process; do
   cp "$pack/ref/net10.0/$n.dll" "public/cs/refs/$ver/"
 done
+web=$(ls -d "$root"/packs/Microsoft.AspNetCore.App.Ref/10.* | sort -V | tail -1)
+for n in Microsoft.Extensions.DependencyInjection Microsoft.Extensions.DependencyInjection.Abstractions; do cp "$web/ref/net10.0/$n.dll" "public/cs/refs/$ver/"; done
 node -e 'const fs=require("fs"),v=process.argv[1];fs.writeFileSync("public/cs/refs/list.json",JSON.stringify({dir:v,files:fs.readdirSync("public/cs/refs/"+v)}))' "$ver"
 du -sh public/cs
