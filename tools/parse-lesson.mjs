@@ -31,6 +31,7 @@ export function parseQuestions(text, where) {
     if (!q) throw new Error(`${where}: строка до вопроса: ${line}`);
     if (/^[+-] /.test(line)) (q.options ??= []).push((option = { ok: line[0] === '+', text: line.slice(2) }));
     else if (line.startsWith('= ')) q.answer = line.slice(2).trim();
+    else if (line.startsWith('* ')) q.hint = line.slice(2);
     else if (/^\s+> /.test(line) && option) option.why = line.trim().slice(2);
     else if (line.startsWith('> ')) q.why = q.why ? `${q.why} ${line.slice(2)}` : line.slice(2);
     else throw new Error(`${where}: непонятная строка: ${line}`);

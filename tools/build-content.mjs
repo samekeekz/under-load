@@ -78,7 +78,7 @@ for (const part of fs.readFileSync(path.join(ROOT, 'content/glossary.md'), 'utf8
 }
 for (const t of Object.values(terms)) { t.html = markdown(t.src, 'термин ' + t.id); delete t.src; }
 
-const question = (q, w) => ({ key: hash(q.text + (q.code ?? '') + (q.answer ?? '')), text: inline(q.text, w), ...(q.code && { code: pre(q.code, q.lang) }), ...(q.options && { options: q.options.map((o) => ({ ok: o.ok, text: inline(o.text, w), ...(o.why && { why: inline(o.why, w) }) })) }), ...(q.answer && { answer: q.answer }), why: inline(q.why, w) });
+const question = (q, w) => ({ ...(q.hint && { hint: inline(q.hint, w) }), key: hash(q.text + (q.code ?? '') + (q.answer ?? '')), text: inline(q.text, w), ...(q.code && { code: pre(q.code, q.lang) }), ...(q.options && { options: q.options.map((o) => ({ ok: o.ok, text: inline(o.text, w), ...(o.why && { why: inline(o.why, w) }) })) }), ...(q.answer && { answer: q.answer }), why: inline(q.why, w) });
 const hash = (s) => { let h = 7; for (const c of s) h = Math.imul(h, 31) + c.codePointAt(0); return (h >>> 0).toString(36); };
 
 function render(b, w) {

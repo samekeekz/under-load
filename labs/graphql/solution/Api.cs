@@ -43,7 +43,7 @@ public record Review(int Id, string Text, [property: GraphQLIgnore] int ConcertI
 public record Seat(int Id);
 
 /// <summary>В схеме станет SeatTakenError: окончание Hot Chocolate меняет сам.</summary>
-public class SeatTakenException() : Exception("Место уже занято");
+public class SeatTakenException() : Exception("Такого свободного места нет");
 
 public static class Limits
 {
@@ -59,11 +59,16 @@ public class Query
     public Task<List<Concert>> ConcertsAsync(NpgsqlDataSource db, CancellationToken ct, int first = 20) =>
         db.ListAsync("select id, title, hall_id from concerts order by id limit $1", Read.Concert, ct, first.Checked());
 
-    /// <summary>Лента отзывов, новые сверху. Курсор это номер последнего показанного: новые отзывы страницу не сдвигают.</summary>
-    [UsePaging(MaxPageSize = 50, DefaultPageSize = 10)]
+    [Cost(1)]
+    public Task<User?> UserAsync(int id, Users users, CancellationToken ct) => users.LoadAsync(id, ct);
+
+    /// <summary>Лента отзывов, новые сверху. Курсор это номер последнего показанного: новые отзывы страницу не сдвигают.
+    /// Назад не листаем, поэтому last и before убраны из схемы: аргумент, который молча не работает, хуже его отсутствия.</summary>
+    [UsePaging(MaxPageSize = 50, DefaultPageSize = 10, AllowBackwardPagination = false)]
     public async Task<Connection<Review>> ReviewsAsync(int concertId, int? first, string? after, NpgsqlDataSource db, CancellationToken ct)
     {
         int size = first ?? 10, before = int.MaxValue;
+        if (size < 1) throw new GraphQLException(ErrorBuilder.New().SetMessage("first: от 1").SetCode("BAD_FIRST").Build());   // у пустой страницы нет курсора, клиент зациклится
         if (after is not null && !int.TryParse(after, NumberStyles.None, CultureInfo.InvariantCulture, out before))
             throw new GraphQLException(ErrorBuilder.New().SetMessage("Курсор не наш").SetCode("BAD_CURSOR").Build());
         // Берём на одну больше: по ней видно, есть ли следующая страница.
@@ -102,7 +107,7 @@ public class ReviewFields
 [ExtendObjectType<User>]
 public class UserFields
 {
-    /// <summary>Право проверяет само поле. Поэтому неважно, какой дорогой до него дошли: через me, автора отзыва или то, что добавят завтра.</summary>
+    /// <summary>Право проверяет само поле. Поэтому неважно, какой дорогой до него дошли: через user, автора отзыва или то, что добавят завтра.</summary>
     public string? GetEmail([Parent] User user, ClaimsPrincipal viewer) => viewer.FindFirstValue(ClaimTypes.NameIdentifier) == user.Id.ToString(CultureInfo.InvariantCulture) ? user.Email : null;
 }
 

@@ -11,6 +11,7 @@ create table sagas (
   order_id bigint primary key references orders,
   step int not null default 0,              -- сколько шагов сделано: 1 место, 2 деньги, 3 заказ
   undoing boolean not null default false,
+  taken int not null default 0,             -- номер аренды: растёт, когда покупку берут; у опоздавшего он старый
   attempt int not null default 0,           -- сколько раз подряд не вышел текущий шаг
   next_at timestamptz not null default now(),   -- раньше не брать: занята другим или пауза после сбоя
   started_at timestamptz not null default now(),

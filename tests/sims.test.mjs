@@ -20,6 +20,8 @@ import { STORIES as FALLS, crash } from '../src/sims/crash.model.ts';
 import { run as retry } from '../src/sims/retry.model.ts';
 import { pause } from '../src/sims/rebalance.model.ts';
 import { slot } from '../src/sims/slots.model.ts';
+import { CAN, KEYS, balance, line, move, plan, reads, shed } from '../src/sims/scale.model.ts';
+import * as raft from '../src/sims/raft.model.ts';
 
 const orders = (list) => (list.length < 2 ? [list] : list.flatMap((x, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((r) => [x, ...r])));
 test('порядок middleware: верные есть, их мало, и привычный среди них', () => {
@@ -108,4 +110,37 @@ test('границы, цепочка, проверки здоровья', () => 
   assert.deepEqual([split(one).calls, split(one).oneTx, split(one).heavy], [0, true, true]); assert.deepEqual([split(apart).calls, split(apart).oneTx, split(apart).changes[0].n], [3, false, 3]); const good = split({ ...one, mail: 1, reports: 2 }); assert.ok(good.oneTx && !good.heavy && !good.mail && good.calls === 0);
   const call = { event: false, down: false }, all = { seats: call, pay: call, mail: call, bonus: call }; assert.equal(chain(all).ms, 670); assert.equal(chain({ ...all, mail: { event: false, down: true } }).broke, 'mail'); const calm = chain({ ...all, mail: { event: true, down: true }, bonus: { event: true, down: true } }); assert.deepEqual([calm.ms, calm.broke, calm.fate.mail], [360, undefined, 'queued']);
   assert.ok(health('db', 'none').restarts > 1 && health('db', 'self').cachedDown > 0); const h = health('self', 'self'); assert.deepEqual([h.restarts, h.cachedDown, h.stuck], [1, 0, false]); assert.ok(health('none', 'self').stuck && health('self', 'db').cachedDown > 0);
+});
+
+test('очередь: хвост растёт у края, а общая очередь лучше личных', () => {
+  const calm = line(0.5, 8, 'exp', true), edge = line(0.95, 8, 'exp', true), own = line(0.8, 8, 'exp', false), one = line(0.8, 8, 'exp', true);
+  assert.ok(edge.p99 > calm.p99 * 1.5, `${calm.p99} ${edge.p99}`); assert.ok(own.p99 > one.p99 * 2, `${one.p99} ${own.p99}`); assert.ok(line(0.8, 1, 'flat', true).p99 < line(0.8, 1, 'exp', true).p99);
+});
+test('балансировка: сломанный сервер собирает запросы у «самого свободного», выбор из двух сдержаннее, исключение лечит', () => {
+  const round = balance('round', 'broken', false), least = balance('least', 'broken', false), two = balance('two', 'broken', false);
+  assert.ok(Math.abs(round.share[0] - 0.1) < 0.01); assert.ok(least.share[0] > 0.4, String(least.share[0])); assert.ok(two.share[0] < 0.25, String(two.share[0])); assert.ok(balance('least', 'broken', true).errors < least.errors / 20);
+  assert.ok(balance('round', 'slow', false).times.p99 > balance('least', 'slow', false).times.p99 * 2);
+});
+test('чтение после записи: номер версии спасает при любом отставании, окно в две секунды нет', () => {
+  for (const lag of [0, 1, 3, 10]) { assert.ok(reads('token', lag).every((x) => x.seen)); assert.ok(reads('main', lag).every((x) => x.seen)); const pin = reads('pin', lag).map((x) => x.seen); assert.deepEqual(pin, [...pin].sort(), 'закреплённый не видит, как время идёт назад'); }
+  assert.ok(reads('window', 1).every((x) => x.seen)); assert.ok(reads('window', 10).some((x) => !x.seen)); assert.ok(reads('any', 3).some((x, i, l) => !x.seen && l[i - 1]?.seen));
+});
+test('шарды: остаток от деления увозит почти всё, кольцо одну долю, а точки ровняют доли', () => {
+  for (const n of [3, 7, 12]) { const mod = move('mod', n, 1), ring = move('ring', n, 200); assert.ok(mod.moved > 0.7, `${n}: ${mod.moved}`); assert.ok(ring.moved < 1.6 / (n + 1), `${n}: ${ring.moved}`); assert.ok(ring.skew < 1.3, `${n}: ${ring.skew}`); assert.equal(ring.load.reduce((a, b) => a + b), KEYS); }
+  assert.ok(move('ring', 7, 1).skew > move('ring', 7, 200).skew);
+});
+test('перегрузка: длинная очередь губит всех, короткая спасает силу сервера, приоритет спасает покупки', () => {
+  assert.ok(shed(0.8, 'long').good > CAN * 0.79); assert.ok(shed(1.2, 'long').good < 50); assert.ok(shed(2, 'short').good > CAN * 0.95); assert.ok(shed(2, 'short').buys < 0.6); const paid = shed(2, 'paid'); assert.ok(paid.buys > 0.99 && paid.good > CAN * 0.95);
+});
+test('оценка: миллион человек по десять запросов', () => { const p = plan({ people: 1e6, acts: 10, peak: 5, cpu: 7, bytes: 1000 }); assert.equal(Math.round(p.mean), 116); assert.equal(Math.round(p.top), 579); assert.equal(p.servers, 2); assert.equal(p.year, 3.65e12); });
+test('Raft: в пяти тысячах случайных историй подтверждённое не теряется и не расходится', () => {
+  let seed = 1; const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647, sides = ['left', 'right', 'off'];
+  for (let k = 0; k < 5000; k++) {
+    let c = raft.start(); const story = [];
+    for (let i = 0; i < 40; i++) {
+      if (r() < 0.35) { const side = sides[Math.floor(r() * 2)]; story.push(`пишем ${side}`); c = raft.write(c, side); } else { const id = Math.floor(r() * raft.SIZE), side = sides[Math.floor(r() * 3)]; story.push(`${id} ${side}`); c = raft.put(c, id, side); }
+      const boss = ['left', 'right'].map((s) => raft.leader(c, s)).filter(Boolean); assert.ok(boss.length < 2 || boss[0].term !== boss[1].term, `два лидера в одном сроке: ${story}`); assert.ok(!c.lost.some((v) => c.acked.includes(v)), `подтверждённое потеряно: ${story}`);
+      for (const a of c.nodes) for (const b of c.nodes) for (let j = 0; j < Math.min(a.commit, b.commit); j++) assert.equal(a.log[j]?.v, b.log[j]?.v, `журналы разошлись: ${story}`);
+    }
+  }
 });

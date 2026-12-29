@@ -53,7 +53,7 @@ export function Predict({ q, done, onDone }: { q: Data; done: boolean; onDone: (
 }
 
 export function Question({ q, done, onDone, onFirst }: { q: Data; done: boolean; onDone: () => void; onFirst?: (ok: boolean) => void }) {
-  const [given, setGiven] = useState<Given>(blank(q)), [shown, setShown] = useState(false), [misses, setMisses] = useState(0);
+  const [given, setGiven] = useState<Given>(blank(q)), [shown, setShown] = useState(false), [misses, setMisses] = useState(0), [tip, setTip] = useState(false);
   const first = useRef(true), ok = shown && right(q, given);
   const check = (e: React.FormEvent) => {
     e.preventDefault(); if (empty(given) || ok) return;
@@ -66,7 +66,8 @@ export function Question({ q, done, onDone, onFirst }: { q: Data; done: boolean;
     <form className="question" onSubmit={check}>
       <Fields q={q} given={given} shown={shown} attempt={0} onChange={(g) => { setGiven(g); setShown(false); }} />
       <div className="answer" aria-live="polite">{shown && (ok ? <p><strong className="ok-text">Верно.</strong> <Inline html={q.why} /></p> : <p><strong className="bad-text">Пока неверно.</strong> Попыток сколько угодно.</p>)}</div>
-      {!ok && <p className="row"><button className="btn primary" disabled={empty(given)}>Проверить</button>{misses > 1 && <button type="button" className="link" onClick={show}>Показать ответ</button>}{done && !shown && <span className="small muted">Этот вопрос уже решён.</span>}</p>}
+      {tip && !ok && <div className="hint"><b>Подсказка</b><p><Inline html={q.hint!} /></p></div>}
+      {!ok && <p className="row"><button className="btn primary" disabled={empty(given)}>Проверить</button>{q.hint && !tip && <button type="button" className="link" onClick={() => setTip(true)}>Подсказка</button>}{misses > 1 && <button type="button" className="link" onClick={show}>Показать ответ</button>}{done && !shown && <span className="small muted">Этот вопрос уже решён.</span>}</p>}
     </form>
   );
 }

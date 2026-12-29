@@ -43,6 +43,9 @@ public class Query
     public Task<List<Concert>> ConcertsAsync(NpgsqlDataSource db, CancellationToken ct, int first = 20) =>
         db.ListAsync("select id, title, hall_id from concerts order by id limit $1", r => new Concert(r.GetInt32(0), r.GetString(1), r.GetInt32(2)), ct, first);
 
+    public async Task<User?> UserAsync(int id, NpgsqlDataSource db, CancellationToken ct) =>
+        (await db.ListAsync("select id, name, email from users where id = $1", r => new User(r.GetInt32(0), r.GetString(1), r.GetString(2)), ct, id)).FirstOrDefault();
+
     /// <summary>Лента отзывов, новые сверху.</summary>
     [UsePaging]
     public Task<List<Review>> ReviewsAsync(int concertId, NpgsqlDataSource db, CancellationToken ct) =>

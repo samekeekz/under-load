@@ -6,7 +6,7 @@ import type { Rule } from './engines/rules';
 import type { SqlCheck } from './engines/plan';
 
 export interface Option { ok: boolean; text: string; why?: string }
-export interface Question { key: string; text: string; code?: string; options?: Option[]; answer?: string; why: string }
+export interface Question { key: string; text: string; code?: string; options?: Option[]; answer?: string; hint?: string; why: string }
 export type Lang = 'cs' | 'sql' | 'redis' | 'lua' | 'gql' | 'sdl';
 export interface GqlParts { with?: GqlOptions; vars?: Record<string, unknown>; toggles?: (keyof GqlOptions)[] }
 export interface Source { type: string; lang: string; title: string; url: string; why: string }

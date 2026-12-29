@@ -32,7 +32,7 @@ loader
 ? Почему `Include` из EF Core здесь не спасает?
 + Резолвер списка не знает, спросит ли клиент про зал
 - `Include` не работает с GraphQL
-- `Include` делает то же самое N+1
+- `Include` умеет только один уровень, а клиент может спросить глубже
 > Можно подгружать залы всегда, но тогда за них платят и те, кому нужны одни названия. А отзывы, авторы, заказы? Всё дерево заранее не подгрузишь.
 :::
 
@@ -271,9 +271,13 @@ from (
 where n <= 2
 order by concert_id, created_at desc
 --- check
-{"code":[["no","union","Без склейки трёх запросов: в жизни концертов будет сто"]],"try":[{"name":"По два заказа на каждый из трёх концертов","sql":"with q as (@) select string_agg(concert_id || ':' || c, ' ' order by concert_id) from (select concert_id, count(*) c from q group by 1) x","rows":"^10:2 20:2 30:2$"},{"name":"Это самые свежие","sql":"with q as (@) select count(*) from q where (select count(*) from orders o where o.concert_id = q.concert_id and o.created_at > q.created_at) < 2","rows":"^6$"}]}
+{"code":[["no","union","Без склейки трёх запросов: в жизни концертов будет сто"]],"try":[{"name":"По два заказа на каждый из трёх концертов","sql":"with q as (@) select string_agg(concert_id || ':' || c, ' ' order by concert_id) from (select concert_id, count(*) c from q group by 1) x","rows":"^10:2 20:2 30:2$"},{"name":"Это самые свежие","sql":"with q as (@) select count(*) from q where (select count(*) from orders o where o.concert_id = q.concert_id and o.created_at > q.created_at) < 2","rows":"^6$"},{"name":"Колонки ровно те и порядок верный: по концерту, внутри свежие сверху","sql":"with q as (select row_number() over () as n, x.* from (@) x) select count(*) from q a join q b on b.n = a.n + 1 where (a.concert_id, b.created_at) <= (b.concert_id, a.created_at) and (select count(*) from json_object_keys((select row_to_json(q) from q limit 1))) = 4","rows":"^5$"}]}
 --- bad
 select distinct on (concert_id) concert_id, id, created_at from orders where concert_id in (10, 20, 30) order by concert_id, created_at desc
+--- bad
+select concert_id, id, created_at from (select concert_id, id, created_at, row_number() over (partition by concert_id order by created_at desc) as n from orders where concert_id in (10, 20, 30)) r where n <= 2 order by created_at, id
+--- bad
+select * from (select concert_id, id, created_at, row_number() over (partition by concert_id order by created_at desc) as n from orders where concert_id in (10, 20, 30)) r where n <= 2 order by concert_id, created_at desc
 --- hint
 Пронумеруй заказы внутри каждого концерта оконной функцией и оставь первые два.
 --- hint
@@ -295,13 +299,13 @@ select distinct on (concert_id) concert_id, id, created_at from orders where con
 ::: quiz
 ? Когда DataLoader отправляет пачку?
 + Когда резолверы текущего хода закончились
-- Когда набралось сто ключей
+- Когда набралось сто ключей или прошла миллисекунда
 - Раз в секунду
 > Ждать дольше незачем: следующий уровень не начнётся, пока этот не готов.
 
-? Глубина запроса 4 уровня, на каждом одна таблица. Сколько обращений с DataLoader?
+? Глубина запроса 4 уровня, на каждом одна таблица, пачки никто не дробит. Сколько обращений с DataLoader?
 = 4
-> По одному на уровень, сколько бы строк там ни было.
+> По одному на уровень, сколько бы строк там ни было. Настоящий Hot Chocolate под нагрузкой иногда делит пачку на две, поэтому в тестах ставь предел с запасом: шесть обращений это норма, а семьдесят нет.
 
 ? Сколько живёт кэш загрузчика?
 + Один запрос GraphQL
@@ -317,7 +321,7 @@ select distinct on (concert_id) concert_id, id, created_at from orders where con
 
 ? Как взять по 5 отзывов на каждый концерт одним запросом?
 + `row_number()` по каждому концерту или `lateral`
-- `limit 5`
+- `limit 5` вместе с `where concert_id = any(…)`
 - `distinct`
 > `limit` режет весь ответ целиком.
 :::

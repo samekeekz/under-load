@@ -111,7 +111,7 @@ app.MapGraphQL();
 - Найди резолвер по имени и вызови его с родителем.
 - Если вложенных полей нет, верни значение как есть.
 - Если есть, собери словарь «имя поля, значение». Для списка собери такой словарь на каждый элемент.
-- Вложенный `null` остаётся `null`.
+- `null` остаётся `null`, и пустое место внутри списка тоже.
 - Соседние поля и элементы списка исполняй одновременно, а порядок в ответе сохрани.
 --- start
 public record Field(string Name, params Field[] Fields);
@@ -133,12 +133,12 @@ public class Executor(Dictionary<string, Func<object?, Task<object?>>> resolvers
     {
         var value = await resolvers[field.Name](parent);
         if (field.Fields.Length == 0 || value is null) return value;
-        if (value is IEnumerable<object> list)
-            return (await Task.WhenAll(list.Select(item => ObjectAsync(field, item)))).ToList();
+        if (value is IEnumerable<object?> list)
+            return (await Task.WhenAll(list.Select(item => item is null ? Task.FromResult<Dictionary<string, object?>?>(null) : ObjectAsync(field, item)))).ToList();
         return await ObjectAsync(field, value);
     }
 
-    async Task<Dictionary<string, object?>> ObjectAsync(Field field, object value)
+    async Task<Dictionary<string, object?>?> ObjectAsync(Field field, object value)
     {
         var values = await Task.WhenAll(field.Fields.Select(f => RunAsync(f, value)));
         return field.Fields.Zip(values).ToDictionary(x => x.First.Name, x => x.Second);
@@ -151,7 +151,7 @@ var halls = new[] { "Филармония", "Арена", "Подвал" };
 var resolvers = new Dictionary<string, Func<object?, Task<object?>>>
 {
     ["concerts"] = _ => Slow(new List<object> { 1, 2, 3 }), ["title"] = p => Task.FromResult<object?>($"концерт {p}"), ["hall"] = p => Slow($"зал {p}"),
-    ["name"] = p => Task.FromResult<object?>(halls[int.Parse(((string)p!)[4..]) - 1]), ["one"] = _ => Slow(2), ["none"] = _ => Task.FromResult<object?>(null), ["empty"] = _ => Task.FromResult<object?>(new List<object>()),
+    ["name"] = p => Task.FromResult<object?>(halls[int.Parse(((string)p!)[4..]) - 1]), ["one"] = _ => Slow(2), ["none"] = _ => Task.FromResult<object?>(null), ["empty"] = _ => Task.FromResult<object?>(new List<object>()), ["holes"] = _ => Task.FromResult<object?>(new List<object?> { 1, null, 3 }), ["price"] = p => Slow($"цена {p}"),
 };
 string Show(object? v) => v switch { null => "null", string s => s, IDictionary<string, object?> d => "{" + string.Join(", ", d.Select(x => x.Key + ": " + Show(x.Value))) + "}", System.Collections.IEnumerable l => "[" + string.Join("; ", l.Cast<object?>().Select(Show)) + "]", _ => v.ToString()! };
 var run = new Executor(resolvers);
@@ -162,6 +162,8 @@ T.Equal("список", "[{title: концерт 1, hall: {name: Филармо�
 T.Equal("вызовов с походом в базу", 4, calls);
 T.Check("залы спрошены одновременно", peak == 3, $"в пике одновременно: {peak}");
 T.Equal("null внутри не ломает ответ", "null", Show(await run.RunAsync(new("none", new Field("title")), null)));
+now = peak = 0; await run.RunAsync(new("one", new Field("hall"), new Field("price")), null); T.Check("соседние поля спрошены одновременно", peak == 2, $"в пике одновременно: {peak}");
+T.Equal("пустое место в списке", "[{title: концерт 1}; null; {title: концерт 3}]", Show(await run.RunAsync(new("holes", new Field("title")), null)));
 T.Equal("пустой список", "[]", Show(await run.RunAsync(new("empty", new Field("title")), null)));
 --- bad
 public record Field(string Name, params Field[] Fields);
@@ -175,6 +177,25 @@ public class Executor(Dictionary<string, Func<object?, Task<object?>>> resolvers
         return await Obj(field, value);
     }
     async Task<object?> Obj(Field field, object v) { var d = new Dictionary<string, object?>(); foreach (var f in field.Fields) d[f.Name] = await RunAsync(f, v); return d; }
+}
+--- bad
+public record Field(string Name, params Field[] Fields);
+
+public class Executor(Dictionary<string, Func<object?, Task<object?>>> resolvers)
+{
+    public async Task<object?> RunAsync(Field field, object? parent)
+    {
+        var value = await resolvers[field.Name](parent);
+        if (field.Fields.Length == 0 || value is null) return value;
+        if (value is IEnumerable<object?> list)
+            return (await Task.WhenAll(list.Select(item => item is null ? Task.FromResult<Dictionary<string, object?>?>(null) : ObjectAsync(field, item)))).ToList();
+        return await ObjectAsync(field, value);
+    }
+
+    async Task<Dictionary<string, object?>?> ObjectAsync(Field field, object value)
+    {
+        var d = new Dictionary<string, object?>(); foreach (var f in field.Fields) d[f.Name] = await RunAsync(f, value); return d;
+    }
 }
 --- hint
 Вынеси сборку одного объекта в отдельный метод. Тогда список это «вызвать его для каждого элемента».

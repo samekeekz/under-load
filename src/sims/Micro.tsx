@@ -7,12 +7,12 @@ import { BASE, FROM, POWER, SPAN, TO, retryStorm, type Guard, type Pause } from 
 
 const pct = (v: number) => `${(v * 100).toFixed(2).replace('.', ',')} %`, sec = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1).replace('.', ',')} с` : `${ms} мс`);
 /** Цели, которые остаются взятыми, даже если дальше крутить ручки. */
-function useGoals(now: boolean[], onGoal: () => void) {
+export function useGoals(now: boolean[], onGoal: () => void) {
   const [met, setMet] = useState<boolean[]>(now.map(() => false)); const next = met.map((m, i) => m || now[i]);
   useEffect(() => { if (next.some((v, i) => v !== met[i])) setMet(next); if (next.every(Boolean)) onGoal(); }, [next.join()]);
   return next;
 }
-const Goals = ({ met, list }: { met: boolean[]; list: string[] }) => <ul className="goals">{list.map((g, i) => <li key={g} className={met[i] ? 'ok' : ''}>{g}</li>)}</ul>;
+export const Goals = ({ met, list }: { met: boolean[]; list: string[] }) => <ul className="goals">{list.map((g, i) => <li key={g} className={met[i] ? 'ok' : ''}>{g}</li>)}</ul>;
 
 const NAMES = ['А', 'Б', 'В', 'Г', 'Д', 'Е'];
 export function ModulesSim({ onGoal }: SimProps) {

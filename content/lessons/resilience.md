@@ -12,7 +12,7 @@ min: 60
 
 ::: predict
 ? Почему растущая пауза не помогла?
-- Пауза слишком короткая
+- Пауза слишком короткая: с минутной сервис успел бы подняться
 + Она сдвигает повторы во времени, но не уменьшает их число
 - Polly считает паузу неправильно
 > Каждая неудача рождает до трёх повторов: вместо 800 приходит 3 200 запросов в секунду. Сервер берёт 1 000. Очередь растёт, запросы стареют, каждый новый тоже не успевает. Порочный круг кормит сам себя.
@@ -44,7 +44,7 @@ min: 60
 ::: q
 ? Клиент ушёл по таймауту. Что делает сервер?
 + Продолжает работу, если не смотрит на `CancellationToken`
-- Сам прекращает
+- Сам прекращает: соединение закрыто, отвечать некому
 > Отсюда и беда в симуляторе: сервер трудится для тех, кого уже нет. Передавай `ct` в каждый запрос к базе. Запрос, отменённый в очереди, ничего не стоит.
 :::
 
@@ -108,7 +108,7 @@ new CircuitBreakerStrategyOptions
 Порог пройден.
 ? Зачем нужна строка 4?
 + Чтобы один неудачный запрос ночью не отключил соседа
-- Для скорости
+- Чтобы первые запросы после запуска не считались
 > Один из одного это сто процентов неудач. Судить по одному запросу нельзя.
 @ 6 | разомкнут | `BrokenCircuitException` сразу | отдыхает
 Никто не ждёт, и сосед не получает новых запросов. Очередь у него рассасывается.
@@ -126,6 +126,7 @@ new CircuitBreakerStrategyOptions
 - Пауза прошла: пропускаем **одну** пробу. Пока она идёт, остальным отказ.
 - Проба удалась: замкнуты, счёт ноль. Не удалась: снова пауза, с начала.
 - Отмена (`OperationCanceledException`) это не вина соседа: в счёт не идёт, а пробу освобождает.
+- Запрос ушёл ещё до размыкания, а удачный ответ пришёл посреди паузы: это не проба, предохранитель остаётся разомкнут.
 - Вызывать могут из многих потоков.
 --- start
 public class BrokenException() : Exception("предохранитель разомкнут");
@@ -194,6 +195,7 @@ T.Equal("проба не удалась", "TimeoutException", await Go(b, Bad));
 clock.Move(4.9); T.Equal("пауза началась заново", "BrokenException", await Go(b, Fine)); clock.Move(0.2);
 var slow = new TaskCompletionSource<int>(); calls = 0; var first = Go(b, () => slow.Task); var rest = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => Go(b, Fine))));
 T.Equal("пока проба в пути, остальным отказ", 20, rest.Count(x => x == "BrokenException")); T.Equal("к соседу ушёл один запрос", 1, calls); slow.SetResult(7); T.Equal("проба вернулась", "7", await first.WaitAsync(TimeSpan.FromSeconds(1)));
+b = New(); var old = new TaskCompletionSource<int>(); var late = Go(b, () => old.Task); for (int i = 0; i < 3; i++) await Go(b, Bad); old.SetResult(9); T.Equal("старый запрос всё же вернул ответ", "9", await late.WaitAsync(TimeSpan.FromSeconds(1))); T.Equal("но паузу он не отменил", "BrokenException", await Go(b, Fine));
 b = New(); for (int i = 0; i < 5; i++) await Go(b, Gone); T.Equal("отмена не считается неудачей", "1", await Go(b, Fine));
 for (int i = 0; i < 3; i++) await Go(b, Bad); clock.Move(5.1); await Go(b, Gone); T.Equal("отменённая проба не запирает навсегда", "1", await Go(b, Fine));
 b = New(); await Task.WhenAll(Enumerable.Range(0, 200).Select(_ => Task.Run(() => Go(b, Bad)))); T.Equal("двести неудач из разных потоков", "BrokenException", await Go(b, Fine));
@@ -211,6 +213,21 @@ public class Breaker(int limit, TimeSpan pause, TimeProvider clock)
         catch { if (Interlocked.Increment(ref failures) >= limit) until = clock.GetUtcNow() + pause; throw; }
     }
 }
+--- bad
+public class BrokenException() : Exception("предохранитель разомкнут");
+public class Breaker(int limit, TimeSpan pause, TimeProvider clock)
+{
+    int failures; DateTimeOffset? until; int probing;
+    public async Task<T> RunAsync<T>(Func<Task<T>> action)
+    {
+        bool probe = false;
+        if (until is { } u) { if (clock.GetUtcNow() < u || Interlocked.Exchange(ref probing, 1) == 1) throw new BrokenException(); probe = true; }
+        try { var r = await action(); failures = 0; until = null; return r; }
+        catch (OperationCanceledException) { throw; }
+        catch { if (probe || ++failures >= limit) until = clock.GetUtcNow() + pause; throw; }
+        finally { if (probe) probing = 0; }
+    }
+}
 --- hint
 Состояний три, но хватит двух полей: до какого времени разомкнут и идёт ли проба.
 --- hint
@@ -226,7 +243,7 @@ public class Breaker(int limit, TimeSpan pause, TimeProvider clock)
 ? В симуляторе короткая очередь вернула сервис мгновенно. Почему отказ лучше ожидания?
 + В очереди не лежат запросы, которых никто уже не ждёт
 - Клиенты пугаются и уходят
-- Очередь занимает память
+- Клиенты пугаются ошибок, уходят, и нагрузка падает сама собой
 > Двести мест это пятая доля секунды работы. Всё, что приняли, успеваем сделать вовремя. Остальные получают `503` за миллисекунду и могут решить, что делать.
 :::
 
@@ -263,20 +280,20 @@ builder.Services.AddRateLimiter(o => o.AddConcurrencyLimiter("seats", x =>
 - Больше повторов
 > Нужно меньше запросов, а не те же запросы чуть позже.
 
-? Три звена, в каждом по два повтора. Сколько запросов получит последний, если он лежит?
+? Три сервиса друг за другом, в каждом по два повтора. За ними база, и она лежит. Сколько запросов она получит на одно нажатие?
 = 27
-> Три попытки в каждом звене: 3 × 3 × 3.
+> Три попытки в каждом сервисе: 3 × 3 × 3.
 
 ? Для чего случайная добавка к паузе?
 + Чтобы тысяча клиентов не повторила в одну и ту же миллисекунду
-- Чтобы запутать атакующих
+- Чтобы атакующий не угадал, когда придёт следующий запрос
 - Для точности
 > Без неё все, кто упал вместе, вместе и вернутся.
 
 ? Предохранитель разомкнут. Что получает клиент?
 + Ошибку сразу, без похода в сеть
 - Таймаут
-- Старый ответ
+- Последний удачный ответ из памяти предохранителя
 > Старый ответ может отдать твой код, если он есть. Сам предохранитель лишь отказывает.
 
 ? Что стандартный обработчик .NET делает с `POST` при 503?

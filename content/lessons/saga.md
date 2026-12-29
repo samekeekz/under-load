@@ -11,7 +11,7 @@ min: 55
 ::: q
 ? Почему не сделать одну транзакцию на три базы?
 + Пока все не подтвердят, строки заперты у всех, а самый медленный держит остальных
-- Postgres так не умеет
+- Postgres так не умеет: подготовленная транзакция живёт только в одной базе данных
   > Умеет, `PREPARE TRANSACTION`. Но банк по HTTP в неё не позовёшь.
 - Три базы нельзя держать в одной сети
 > Двухфазная фиксация (2PC) существует. Упадёт координатор между фазами, и заблокированные строки будут ждать его. Поэтому между сервисами выбирают сагу.
@@ -29,7 +29,7 @@ min: 55
 ::: q
 ? Вернули деньги. Это то же самое, как если бы их не списывали?
 + Нет: человек увидел в банке списание и возврат
-- Да, след исчез
+- Да: сумма вернулась полностью, для банка след исчез
 > Обратное действие это **новое действие**, а не откат. Письмо не разослать обратно, можно лишь послать «извините». Поэтому шаги, которые не вернуть, ставят в конец.
 :::
 
@@ -69,7 +69,7 @@ select order_id, step, status from sagas where order_id = 41;
 Банк отказал. Это не сбой, повторять незачем.
 ? Что теперь делать саге?
 + Записать «отменяем» и пройти шаги назад
-- Повторить списание
+- Повторять списание, пока у человека не появятся деньги
 - Удалить строку
 > Решение об отмене тоже надо записать: процесс могут убить и во время отмены.
 @ 1 | `41, 1, отменяем` | места: отпустить 12 | отпущено
@@ -84,8 +84,9 @@ select order_id, step, status from sagas where order_id = 41;
 
 - Иди с того шага, на котором остановились. Сохраняй `state` после каждого шага.
 - Шаг бросил `Refused`: это отказ. Запиши, что отменяем, и вызови `Undo` сделанных шагов **от последнего к первому**.
-- Шаг бросил что-то другое: это сбой. Повторяй его через `pause`, без предела.
-- `Undo` обязан получиться: падает, повторяй.
+- Шаг бросил что-то другое: это сбой, а не отказ. Повторяй его через `pause` без предела: после десятого сбоя ты по-прежнему не знаешь, ушли деньги или нет.
+- Одно исключение: `Killed` изображает убитый процесс. Его не лови, пусть летит наружу.
+- `Undo` обязан получиться. Упал с любой ошибкой, даже с `Refused`: повторяй через `pause`.
 - Отменяем уже после перезапуска: продолжай отмену, а не покупку.
 - Верни `true`, если покупка прошла, и `false`, если отменена.
 --- start
@@ -112,25 +113,25 @@ public class Saga(List<Step> steps, Func<State, Task> save, Func<Task> pause)
     {
         while (!state.Undoing && state.Done < steps.Count)
         {
-            try { await UntilDone(steps[state.Done].Do); state.Done++; }
+            try { await UntilDone(steps[state.Done].Do, e => e is Refused); state.Done++; }
             catch (Refused) { state.Undoing = true; }
             await save(state);
         }
         while (state.Undoing && state.Done > 0)
         {
-            await UntilDone(steps[state.Done - 1].Undo);
+            await UntilDone(steps[state.Done - 1].Undo, _ => false);      // отмене отказать нельзя
             state.Done--;
             await save(state);
         }
         return !state.Undoing;
     }
 
-    async Task UntilDone(Func<Task> action)
+    async Task UntilDone(Func<Task> action, Func<Exception, bool> final)
     {
         while (true)
         {
             try { await action(); return; }
-            catch (Exception e) when (e is not (Refused or Killed)) { await pause(); }
+            catch (Exception e) when (e is not Killed && !final(e)) { await pause(); }
         }
     }
 }
@@ -144,8 +145,8 @@ async Task<string> Run(Saga s) { for (int life = 0; life < 5; life++) try { retu
 Reset(); T.Equal("всё прошло", "True: +место +деньги +заказ", await Run(New(S("место"), S("деньги"), S("заказ"))) + ": " + string.Join(" ", log));
 Reset(); T.Equal("банк отказал: место отпустили", "False: +место -место", await Run(New(S("место"), S("деньги", _ => new Refused("нет денег")), S("заказ"))) + ": " + string.Join(" ", log));
 Reset(); T.Equal("отказ на третьем: назад с конца", "False: +место +деньги -деньги -место", await Run(New(S("место"), S("деньги"), S("заказ", _ => new Refused("концерт отменён")))) + ": " + string.Join(" ", log));
-Reset(); T.Equal("сбой банка: повторили, а не отменили", "True: +место +деньги +заказ", await Run(New(S("место"), S("деньги", n => n < 4 ? new TimeoutException() : null), S("заказ"))) + ": " + string.Join(" ", log)); T.Equal("с паузой перед каждым повтором", 3, pauses);
-Reset(); T.Equal("отмена не удалась с первого раза", "False: +место -место", await Run(New(S("место", null, n => n < 3 ? new IOException() : null), S("деньги", _ => new Refused("нет")))) + ": " + string.Join(" ", log));
+Reset(); T.Equal("сбой банка: повторили, а не отменили", "True: +место +деньги +заказ", await Run(New(S("место"), S("деньги", n => n < 13 ? new TimeoutException() : null), S("заказ"))) + ": " + string.Join(" ", log)); T.Equal("с паузой перед каждым повтором", 12, pauses);
+Reset(); T.Equal("отмена удалась с девятого раза, среди ответов был и отказ", "False: +место -место", await Run(New(S("место", null, n => n < 9 ? n % 2 == 0 ? new Refused("касса закрыта") : new IOException() : null), S("деньги", _ => new Refused("нет")))) + ": " + string.Join(" ", log));
 Reset(); T.Equal("отказ на первом: отменять нечего", "False: ", await Run(New(S("место", _ => new Refused("занято")), S("деньги"))) + ": " + string.Join(" ", log));
 string Bare(string path) => string.Join(" ", path.Split(' ', StringSplitOptions.RemoveEmptyEntries).Aggregate(new List<string>(), (l, x) => { if (l.LastOrDefault() != x) l.Add(x); return l; }));
 List<string> wrong = []; for (int k = 0; k < 14; k++) { Reset(k); var r = await Run(New(S("место"), S("деньги"), S("заказ"))) + ": " + Bare(string.Join(" ", log)); if (r != "True: +место +деньги +заказ") wrong.Add($"падение {k}: {r}"); }
@@ -181,16 +182,52 @@ public class Saga(List<Step> steps, Func<State, Task> save, Func<Task> pause)
         return !state.Undoing;
     }
 }
+--- bad
+public class Refused(string why) : Exception(why);
+public record Step(string Name, Func<Task> Do, Func<Task> Undo);
+public class State { public int Done; public bool Undoing; }   // Done: сколько шагов сделано
+
+public class Saga(List<Step> steps, Func<State, Task> save, Func<Task> pause)
+{
+    public async Task<bool> RunAsync(State state)
+    {
+        while (!state.Undoing && state.Done < steps.Count)
+        {
+            try { await UntilDone(steps[state.Done].Do, e => e is Refused); state.Done++; }
+            catch (Refused) { state.Undoing = true; }
+            await save(state);
+        }
+        while (state.Undoing && state.Done > 0)
+        {
+            await UntilDone(steps[state.Done - 1].Undo, _ => false);      // отмене отказать нельзя
+            state.Done--;
+            await save(state);
+        }
+        return !state.Undoing;
+    }
+
+    async Task UntilDone(Func<Task> action, Func<Exception, bool> final)
+    {
+        for (int n = 1; ; n++)
+        {
+            if (n > 5) throw new Refused("надоело");
+            try { await action(); return; }
+            catch (Exception e) when (e is not Killed && !final(e)) { await pause(); }
+        }
+    }
+}
 --- hint
 Два цикла: первый идёт вперёд, пока не отменяем, второй назад, пока отменяем. После перезапуска `state` сама приведёт в нужный.
 --- hint
-Повтор до победы нужен и шагу, и его отмене. Вынеси его в общий метод, который не ловит `Refused`.
+Повтор до победы нужен и шагу, и его отмене. Вынеси его в общий метод. Разница одна: шагу могут отказать, а отмене нет.
 :::
 
 В проверках процесс убивают в каждом возможном месте. Шаг при этом может выполниться дважды: его сделали, а записать не успели. Поэтому **каждый шаг обязан терпеть повтор**. Для денег это ключ идемпотентности, для места `on conflict do nothing`.
 
+И опоздание тоже. Ты бросил ждать «занять», повторил, банк отказал, место отпустили. И тут до сервиса мест доходит самый первый запрос. Место занято навсегда, а покупки давно нет. Спасает одно из двух: сервис мест помнит, что покупка 41 отменена, и больше её не слушает, или бронь сама сгорает через десять минут.
+
 ::: note Готовые ведущие
-Свою таблицу состояний пишут, когда шагов мало. Дальше берут MassTransit с его сагами или Temporal: там ведущий это обычный метод на C#, а после падения он продолжается с той же строки.
+Свою таблицу состояний пишут, когда шагов мало. Дальше берут MassTransit: там сага это описанный тобой автомат, который двигают сообщения. Или Temporal: там ведущий это обычный метод на C#, а после падения он продолжается с той же строки.
 :::
 
 # stuck | Когда не сходится
@@ -199,7 +236,7 @@ public class Saga(List<Step> steps, Func<State, Task> save, Func<Task> pause)
 ::: q
 ? Что должна сделать сага, у которой не проходит возврат?
 + Продолжать повторять редко и позвать человека
-- Считать отменённой
+- Считаться отменённой, а деньги вернёт поддержка
 - Удалить запись
 > Деньги чужие, забыть их нельзя. Состояние «нужна помощь» и оповещение: таких случаев единицы, человек разберётся за минуту, если узнает.
 :::
@@ -207,7 +244,7 @@ public class Saga(List<Step> steps, Func<State, Task> save, Func<Task> pause)
 ::: q
 ? За чем следить у саг?
 + Сколько незавершённых и сколько минут самой старой
-- За числом событий
+- За числом событий и за временем ответа каждого шага
 - За процессором
 > Самая старая незавершённая покупка: одно число, которое ловит любую поломку.
 :::
@@ -217,7 +254,7 @@ public class Saga(List<Step> steps, Func<State, Task> save, Func<Task> pause)
 ::: explain
 ? Объясни на собеседовании: «Как сделать покупку, если места, деньги и заказы в разных сервисах?»
 * общей транзакции нет, делаем сагу: шаги и обратные действия
-* состояние записываем до и после каждого шага, чтобы продолжить после падения
+* состояние записываем после каждого шага, чтобы продолжить после падения; шаг могут повторить
 * шаги идемпотентны, у денег ключ
 * отказ ведёт к отмене, сбой к повтору
 * порядок: сначала то, что легко отменить
@@ -229,7 +266,7 @@ public class Saga(List<Step> steps, Func<State, Task> save, Func<Task> pause)
 ::: quiz
 ? Чем обратное действие отличается от `rollback`?
 + Это новая операция, и первая успела стать видна всем
-- Ничем
+- Ничем: в обоих случаях всё становится как было
 - Оно быстрее
 > Между ними другие уже могли увидеть место занятым.
 
@@ -248,7 +285,7 @@ public class Saga(List<Step> steps, Func<State, Task> save, Func<Task> pause)
 
 ? Почему шаг может выполниться дважды?
 + Процесс упал после шага, но до записи о нём
-- Из-за ошибки в базе
+- Из-за ошибки в базе: она записала состояние дважды
 - Так задумано для надёжности
 > Записать шаг и отметку одной операцией можно только в одной базе.
 

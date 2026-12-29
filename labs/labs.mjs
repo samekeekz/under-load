@@ -11,4 +11,5 @@ export default [
   { id: 'graphql', track: 'graphql', title: 'GraphQL без сюрпризов', hook: 'Сотня запросов вместо трёх, чужая почта и перебор паролей одним запросом', min: 90, docker: true },
   { id: 'resilience', track: 'microservices', title: 'Сосед, который лежит', hook: 'Таймауты, повторы с ключом, предохранитель и старт продаж', min: 60, docker: false },
   { id: 'saga', track: 'microservices', title: 'Покупка через три сервиса', hook: 'Процесс убивают на каждом шаге, а деньги и места всё равно сходятся', min: 120, docker: true },
+  { id: 'load', track: 'scaling', title: 'Нагрузочный тест, который не врёт', hook: 'Генератор, который не ждёт вместе с сервером, и магазин на 300 страниц в секунду', min: 75, docker: false },
 ];

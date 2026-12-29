@@ -81,13 +81,13 @@ min: 45
 + Хранить токены у себя, а браузеру дать обычную куку
 - Ускорить картинки
 - Заменить базу
-> Токен в `localStorage` украдёт любой чужой скрипт на странице. Кука с `HttpOnly` скрипту не видна. Браузер знает только BFF, а тот уже подставляет токен к запросам внутрь.
+> Токен в `localStorage` украдёт любой чужой скрипт на странице. Кука с `HttpOnly` скрипту не видна. Зато браузер шлёт её сам, поэтому нужны `SameSite` и защита от CSRF. Браузер знает только BFF, а тот уже подставляет токен к запросам внутрь.
 :::
 
 ::: q
 ? Одна команда, один сайт, один сервис. Нужен ли шлюз и BFF?
 + Нет, сервис сам и есть бэкенд для этого экрана
-- Да, так принято
+- Да: потом появится мобильное приложение, а шлюз на ходу не добавишь
 > Каждая дверь это ещё одно место, где можно упасть, и ещё одна выкатка.
 :::
 
@@ -102,7 +102,7 @@ min: 45
 ::: q
 ? Шлюз кладёт номер человека в заголовок `X-User-Id`, сервисы ему верят. Чем это опасно?
 + Любой, кто достучится до сервиса мимо шлюза, назовётся кем угодно
-- Заголовок может потеряться
+- Заголовок потеряется по дороге: прокси вырезают всё, что начинается с `X-`
 - Номер слишком короткий
 > Заголовок ничем не подписан. Токен подписан, и сервис проверяет подпись сам, ни у кого не спрашивая.
 :::
@@ -112,10 +112,10 @@ min: 45
 
 Верни `sub`, если всё в порядке, иначе `null`. Проверь:
 
-- частей ровно три, и они читаются;
+- частей ровно три, и они читаются. Мусор любого вида это `null`, а не исключение: токен присылает кто угодно;
 - `alg` в заголовке ровно `HS256`: никаких `none`;
 - подпись верна. Сравнивай через `CryptographicOperations.FixedTimeEquals`;
-- `aud` это `orders`: пропуск выписан именно нам;
+- `aud` это `orders`: пропуск выписан именно нам. По стандарту там бывает и список, тогда ищи себя в нём;
 - `exp` ещё не прошёл. Часы у серверов расходятся, прости 30 секунд.
 --- start
 using System.Buffers.Text;
@@ -153,11 +153,11 @@ public class Guard(byte[] key, TimeProvider clock)
             if (!CryptographicOperations.FixedTimeEquals(expected, Base64Url.DecodeFromChars(parts[2]))) return null;
 
             var data = JsonNode.Parse(Base64Url.DecodeFromChars(parts[1]))!;
-            if ((string?)data["aud"] != "orders") return null;
+            if (!(data["aud"] is JsonArray many ? many.Any(a => (string?)a == "orders") : (string?)data["aud"] == "orders")) return null;
             if (data["exp"] is not { } exp || (long)exp + 30 < clock.GetUtcNow().ToUnixTimeSeconds()) return null;
             return (string?)data["sub"];
         }
-        catch (Exception e) when (e is FormatException or System.Text.Json.JsonException or InvalidOperationException)
+        catch (Exception)      // разбираем то, что прислал чужой: любой сбой разбора это «не пропускать»
         {
             return null;
         }
@@ -175,8 +175,10 @@ T.Equal("подписан чужим ключом", "отказ", Try(Make(H, Bo
 var p = good.Split('.'); T.Equal("подменили имя, подпись старая", "отказ", Try(p[0] + "." + B(Body(t + 300, sub: "admin")) + "." + p[2]));
 T.Equal("alg none без подписи", "отказ", Try(B("""{"alg":"none"}""") + "." + B(Body(t + 300)) + ".")); T.Equal("alg none с верной подписью", "отказ", Try(Make("""{"alg":"none"}""", Body(t + 300))));
 T.Equal("пропуск в другой сервис", "отказ", Try(Make(H, Body(t + 300, "reports")))); T.Equal("просрочен на минуту", "отказ", Try(Make(H, Body(t - 60)))); T.Equal("просрочен на 10 секунд: часы разошлись", "aliya", Try(Make(H, Body(t - 10))));
-T.Equal("срока нет вовсе", "отказ", Try(Make(H, """{"sub":"aliya","aud":"orders"}"""))); T.Equal("мусор", "отказ", Try("привет")); T.Equal("мусор с точками", "отказ", Try("a.b.c")); T.Equal("пустая строка", "отказ", Try("")); T.Equal("подпись отрезали", "отказ", Try(p[0] + "." + p[1] + "."));
+T.Equal("срока нет вовсе", "отказ", Try(Make(H, """{"sub":"aliya","aud":"orders"}"""))); T.Equal("мусор", "отказ", Try("привет")); T.Equal("мусор с точками", "отказ", Try("a.b.c")); T.Equal("заголовок null", "отказ", Try(Make("null", Body(t + 300)))); T.Equal("ключ alg дважды", "отказ", Try(Make("""{"alg":"HS256","alg":"none"}""", Body(t + 300)))); T.Equal("алгоритм другой, хоть подпись и сошлась", "отказ", Try(Make("""{"alg":"HS512"}""", Body(t + 300)))); T.Equal("aud списком, мы в нём есть", "aliya", Try(Make(H, $$"""{"sub":"aliya","aud":["reports","orders"],"exp":{{t + 300}}}"""))); T.Equal("aud списком без нас", "отказ", Try(Make(H, $$"""{"sub":"aliya","aud":["reports","pay"],"exp":{{t + 300}}}"""))); T.Equal("пустая строка", "отказ", Try("")); T.Equal("подпись отрезали", "отказ", Try(p[0] + "." + p[1] + "."));
 class Fixed : TimeProvider { public override DateTimeOffset GetUtcNow() => new(2026, 12, 29, 12, 0, 0, TimeSpan.Zero); }
+--- rules
+yes | FixedTimeEquals | Подпись сравнивает FixedTimeEquals: время ответа не подсказывает, сколько знаков совпало
 --- bad
 using System.Buffers.Text; using System.Security.Cryptography; using System.Text; using System.Text.Json.Nodes;
 public class Guard(byte[] key, TimeProvider clock)
@@ -192,18 +194,80 @@ public class Guard(byte[] key, TimeProvider clock)
         catch (Exception) { return null; }
     }
 }
+--- bad
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+public class Guard(byte[] key, TimeProvider clock)
+{
+    public string? Check(string token)
+    {
+        var parts = token.Split('.');
+        if (parts.Length != 3) return null;
+        try
+        {
+            var head = JsonNode.Parse(Base64Url.DecodeFromChars(parts[0]))!;
+            if ((string?)head["alg"] != "HS256") return null;
+
+            var expected = HMACSHA256.HashData(key, Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}"));
+            if (!(Base64Url.EncodeToString(expected) == parts[2])) return null;
+
+            var data = JsonNode.Parse(Base64Url.DecodeFromChars(parts[1]))!;
+            if (!(data["aud"] is JsonArray many ? many.Any(a => (string?)a == "orders") : (string?)data["aud"] == "orders")) return null;
+            if (data["exp"] is not { } exp || (long)exp + 30 < clock.GetUtcNow().ToUnixTimeSeconds()) return null;
+            return (string?)data["sub"];
+        }
+        catch (Exception)      // разбираем то, что прислал чужой: любой сбой разбора это «не пропускать»
+        {
+            return null;
+        }
+    }
+}
+--- bad
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+public class Guard(byte[] key, TimeProvider clock)
+{
+    public string? Check(string token)
+    {
+        var parts = token.Split('.');
+        if (parts.Length != 3) return null;
+        try
+        {
+            var head = JsonNode.Parse(Base64Url.DecodeFromChars(parts[0]))!;
+            if ((string?)head["alg"] == "none") return null;
+
+            var expected = HMACSHA256.HashData(key, Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}"));
+            if (!CryptographicOperations.FixedTimeEquals(expected, Base64Url.DecodeFromChars(parts[2]))) return null;
+
+            var data = JsonNode.Parse(Base64Url.DecodeFromChars(parts[1]))!;
+            if (!(data["aud"] is JsonArray many ? many.Any(a => (string?)a == "orders") : (string?)data["aud"] == "orders")) return null;
+            if (data["exp"] is not { } exp || (long)exp + 30 < clock.GetUtcNow().ToUnixTimeSeconds()) return null;
+            return (string?)data["sub"];
+        }
+        catch (Exception)      // разбираем то, что прислал чужой: любой сбой разбора это «не пропускать»
+        {
+            return null;
+        }
+    }
+}
 --- hint
 Сначала алгоритм и подпись, и только потом содержимое. Неподписанным данным верить нельзя, даже чтобы прочитать срок.
 --- hint
 Подпись считают от текста `заголовок.данные` ровно в том виде, как он пришёл, а не от разобранного JSON.
 :::
 
-В жизни вместо HMAC берут **RS256** или **ES256**: сервер входа подписывает закрытым ключом, а сервисы проверяют открытым. Общего секрета, который можно украсть у любого из них, тогда нет. И пишут одну строку `AddJwtBearer`, а не свой класс.
+В жизни вместо HMAC берут **RS256** или **ES256**: сервер входа подписывает закрытым ключом, а сервисы проверяют открытым. Общего секрета, который можно украсть у любого из них, тогда нет. И пишут не свой класс, а `AddJwtBearer`. Одно в нём стоит поправить: расхождение часов он по умолчанию прощает на **пять минут**, и пятиминутный токен живёт десять. Поставь `options.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30)`.
 
 ::: q
 ? Заказы зовут платежи от имени Алии. Просто переслать её токен дальше?
 + Лучше обменять на токен для платежей: у исходного `aud` заказы, и он умеет слишком много
-- Да, токен же её
+- Да: токен выписан Алие, действие тоже её, и подпись платежи проверят сами, как и заказы
 - Не передавать ничего
 > Украденный по дороге токен откроет ровно то, на что выписан. Обмен токена описан в RFC 8693. Платежи увидят и человека, и сервис, который за него просит.
 :::
@@ -227,7 +291,7 @@ public class Guard(byte[] key, TimeProvider clock)
 
 ? Где проверять, что заказ принадлежит этому человеку?
 + В сервисе заказов
-- В шлюзе
+- В шлюзе: он видит все запросы раньше других
 - В браузере
 > Только там лежит эта связь.
 
@@ -240,7 +304,7 @@ public class Guard(byte[] key, TimeProvider clock)
 ? Зачем нужна проверка `aud`?
 + Чтобы пропуск в один сервис не подошёл к другому
 - Для статистики
-- Чтобы узнать имя человека
+- Чтобы узнать, какому человеку выдан пропуск и на какой срок
 > Иначе взломанный сервис отчётов придёт с твоим токеном в платежи.
 
 ? Токен живёт 5 минут, человека заблокировали. Сколько секунд он ещё может ходить в худшем случае, если прощаем 30 секунд расхождения часов?

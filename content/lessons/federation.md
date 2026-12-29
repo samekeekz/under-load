@@ -24,20 +24,20 @@ builder.Services.AddGraphQLServer().AddSubscriptionType<Subscription>().AddInMem
 app.UseWebSockets();
 ```
 
-Ходит это через WebSocket или через SSE, обычный долгий ответ HTTP. SSE проще пустить через прокси, отдельная настройка ему не нужна.
+Ходит это через WebSocket или через SSE, обычный долгий ответ HTTP. SSE проще пустить через прокси: это обычный HTTP. Две строки в nginx всё же понадобятся: `proxy_buffering off`, иначе события копятся в буфере, и `proxy_read_timeout` больше минуты, иначе тихое соединение оборвут.
 
 ::: predict
 ? Запустили второй экземпляр сервиса. Половина людей перестала видеть занятые места. Почему?
 - WebSocket не работает с двумя серверами
 + Событие опубликовали в памяти одного сервера, а подписчик сидит на другом
-- Балансировщик теряет события
+- Балансировщик отдаёт событие только одному серверу, второй про него не знает и молчит
 > `AddInMemorySubscriptions` это почта внутри одного процесса. Нескольким экземплярам нужна общая: `AddRedisSubscriptions`, она работает на Redis Pub/Sub.
 :::
 
 ::: q
 ? Телефон был в тоннеле минуту. Что с событиями за это время?
 + Потеряны: Pub/Sub никому ничего не хранит
-- Придут, когда связь вернётся
+- Придут все разом, когда связь вернётся
 - Придут дважды
 > После восстановления связи клиент сначала перечитывает состояние обычным запросом и только потом слушает изменения. Подписка это ускоритель, а не источник правды.
 :::
@@ -71,7 +71,7 @@ type Concert @key(fields: "id") {       type Concert @key(fields: "id") {
 Второй сервис спросить раньше нельзя: ещё неизвестно, про какие концерты.
 ? Сколько запросов получит сервис отзывов?
 = 1
-> Шлюз поступает как DataLoader: все ключи одним запросом. В протоколе федерации для этого есть поле `_entities`.
+> Шлюз поступает как DataLoader: все ключи одним запросом. В Apollo Federation для этого есть служебное поле `_entities`, в Fusion на .NET ту же работу делают обычные поля поиска по ключу, помеченные `[Lookup]`.
 @ 4 | «это отзывы» | готов | `_entities(ключи: 1, 2, 3) { reviews { stars } }`
 Пачка из трёх ключей.
 @ 2,3,4 | склеил по `id` | готов | вернул отзывы
@@ -82,7 +82,7 @@ type Concert @key(fields: "id") {       type Concert @key(fields: "id") {
 ? Сервис отзывов лежит. Что должен увидеть клиент?
 + Концерты с названиями и ошибку про отзывы
 - Ошибку вместо всего
-- Старые отзывы
+- Концерты со старыми отзывами из кэша шлюза, без ошибки
 > Если `reviews` может быть `null`. С восклицательным знаком одна чужая служба обрушит весь экран. На границах сервисов `!` особенно дорог.
 :::
 
@@ -94,7 +94,7 @@ type Concert @key(fields: "id") {       type Concert @key(fields: "id") {
 - Оценки спрашивай одним запросом на все концерты.
 - Порядок концертов сохрани.
 - Для концерта без отзывов оценки в ответе нет: `Stars` остаётся `null`.
-- Служба отзывов упала или не ответила за `timeout`: отдай концерты без оценок и добавь в `Errors` строку «отзывы недоступны».
+- Служба отзывов упала или не ответила за `timeout`: отдай концерты без оценок и добавь в `Errors` строку «отзывы недоступны». И отмени сам запрос: иначе у соседа копится работа, которая никому не нужна.
 - Упал каталог: ошибка выходит наружу, показывать нечего.
 --- start
 public record Concert(int Id, string Title);
@@ -149,6 +149,7 @@ T.Equal("отзывы спросили один раз", "1 раз: 3,1,2", $"{a
 T.Equal("у концерта нет отзывов", "Рок:нет Джаз:5 Опера:нет", await Run(New(_ => Task.FromResult(new Dictionary<int, double> { [1] = 5 }))));
 T.Equal("служба отзывов упала", "Рок:нет Джаз:нет Опера:нет | отзывы недоступны", await Run(New(_ => Task.FromException<Dictionary<int, double>>(new HttpRequestException("503")))));
 T.Equal("служба отзывов зависла", "Рок:нет Джаз:нет Опера:нет | отзывы недоступны", await Run(New(async ct => { await Task.Delay(Timeout.Infinite, ct); return []; })));
+bool stopped = false; await Run(New(async ct => { try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { stopped = true; throw; } return []; })); await Task.Delay(50); T.Check("запрос к отзывам отменён, а не брошен", stopped, "сосед всё ещё работает над ответом, который уже не ждут");
 T.Equal("зависла и отмену не слушает", "Рок:нет Джаз:нет Опера:нет | отзывы недоступны", await Run(New(async _ => { await Task.Delay(5000); return []; })));
 T.Equal("каталог упал: показывать нечего", "HttpRequestException", await Run(New(_ => Task.FromResult(new Dictionary<int, double>()), () => Task.FromException<List<Concert>>(new HttpRequestException()))));
 T.Equal("концертов нет", "", await Run(New(_ => Task.FromResult(new Dictionary<int, double>()), () => Task.FromResult<List<Concert>>([]))));
@@ -164,6 +165,31 @@ public class Gateway(Func<CancellationToken, Task<List<Concert>>> concerts, Func
     {
         var found = await concerts(ct); Dictionary<int, double> stars = []; List<string> errors = [];
         try { stars = await reviews([.. found.Select(c => c.Id)], ct); } catch (Exception) { errors.Add("отзывы недоступны"); }
+        return new([.. found.Select(c => new Card(c.Id, c.Title, stars.TryGetValue(c.Id, out var s) ? s : null))], errors);
+    }
+}
+--- bad
+public record Concert(int Id, string Title);
+public record Card(int Id, string Title, double? Stars);
+public record Page(List<Card> Cards, List<string> Errors);
+
+public class Gateway(
+    Func<CancellationToken, Task<List<Concert>>> concerts,
+    Func<IReadOnlyList<int>, CancellationToken, Task<Dictionary<int, double>>> reviews,
+    TimeSpan timeout)
+{
+    public async Task<Page> GetPageAsync(CancellationToken ct)
+    {
+        var found = await concerts(ct);
+        Dictionary<int, double> stars = [];
+        List<string> errors = [];
+        if (found.Count > 0)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(timeout);
+            try { stars = await reviews([.. found.Select(c => c.Id)], ct).WaitAsync(limit.Token); }
+            catch (Exception) when (!ct.IsCancellationRequested) { errors.Add("отзывы недоступны"); }
+        }
         return new([.. found.Select(c => new Card(c.Id, c.Title, stars.TryGetValue(c.Id, out var s) ? s : null))], errors);
     }
 }
@@ -213,7 +239,7 @@ Protobuf 16 байт: 08291007180220D08C012A0470616964
 ::: q
 ? Что исчезло из двоичного сообщения?
 + Имена полей: вместо них номера
-- Значения
+- Значения по умолчанию и проверка типов
 - Проверка типов
 > Поэтому номера полей в `.proto` нельзя менять и переиспользовать, а переименовать поле можно.
 :::
@@ -222,7 +248,7 @@ Protobuf 16 байт: 08291007180220D08C012A0470616964
 ? Мобильное приложение, три экрана с разными данными, медленная сеть. Что взять?
 + GraphQL: один запрос на экран и ничего лишнего
 - gRPC между телефоном и сервером
-- REST с двадцатью адресами
+- REST с отдельным адресом под каждый экран и сжатием ответа
 > Здесь он и родился. Экраны меняются чаще сервера, а каждая лишняя поездка по сети стоит полсекунды.
 :::
 
@@ -231,13 +257,13 @@ Protobuf 16 байт: 08291007180220D08C012A0470616964
 + gRPC
 - GraphQL
 - Подписки
-> Оба конца твои, контракт строгий, полей немного. Гибкость не нужна, нужна скорость и срок на каждый вызов: в gRPC он называется `deadline` и сам передаётся дальше по цепочке.
+> Оба конца твои, контракт строгий, полей немного. Гибкость не нужна, нужна скорость и срок на каждый вызов: в gRPC он называется `deadline`. Дальше по цепочке .NET передаёт его, если у клиента включить `EnableCallContextPropagation()`.
 :::
 
 ::: q
 ? Публичная афиша, миллион читателей, все видят одно и то же.
 + REST с кэшем в CDN
-- GraphQL
+- GraphQL: каждый клиент возьмёт только нужные поля
 - gRPC
 > `GET /concerts/7` с `Cache-Control` ответит ближайший к человеку сервер, до тебя запрос не дойдёт. GraphQL ходит `POST`, и такой кэш его не видит. Спасают доверенные документы, их можно звать через GET.
 :::
@@ -256,19 +282,19 @@ Protobuf 16 байт: 08291007180220D08C012A0470616964
 ? Два экземпляра сервера и подписки в памяти. Что сломается?
 + Часть подписчиков не увидит событий
 - Ничего
-- Сервер не запустится
+- Сервер не запустится: два подписчика на одно имя события
 > Нужна общая шина, например Redis.
 
 ? Что делает клиент после обрыва подписки?
 + Перечитывает состояние запросом и подписывается снова
-- Ждёт пропущенные события
+- Ждёт: сервер пришлёт пропущенные события по порядку
 - Ничего
 > Пропущенного никто не хранил.
 
 ? Зачем `@key` в федерации?
 + По нему шлюз склеивает части одного объекта из разных сервисов
 - Для шифрования
-- Чтобы ускорить базу
+- Чтобы сервис поставил индекс на это поле и быстрее отвечал шлюзу
 > Ключ шлюз добавляет в запрос сам.
 
 ? Почему GraphQL плохо кэшируется в CDN?
@@ -279,7 +305,7 @@ Protobuf 16 байт: 08291007180220D08C012A0470616964
 
 ? Можно ли переименовать поле в `.proto`, не сломав старых клиентов?
 + Да, в сообщении ходят номера, а не имена
-- Нет
+- Нет: старый клиент ищет поле по имени и получит пустоту
   > Нельзя менять номер и тип. Имя видно только в коде.
 > Если кто-то читает то же сообщение как JSON, имя уже важно.
 :::

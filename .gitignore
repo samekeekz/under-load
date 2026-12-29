@@ -6,7 +6,7 @@ runner/bin/
 runner/obj/
 src/generated/
 .DS_Store
-tools/fix-lock/bin/
-tools/fix-lock/obj/
 labs/*/bin/
 labs/*/obj/
+tools/*/bin/
+tools/*/obj/

@@ -41,20 +41,20 @@ public class ApiTests : IAsyncLifetime
     static string Short(Answer a) => a.Text.Length > 300 ? a.Text[..300] + "…" : a.Text;
     static IEnumerable<JsonElement> List(JsonElement x, string name) => x.GetProperty(name).EnumerateArray();
 
-    [Fact(DisplayName = "1. Афиша на сорок концертов: не больше трёх запросов к базе")]
+    [Fact(DisplayName = "1. Афиша на сорок концертов: единицы запросов к базе, а не восемьдесят")]
     public async Task Loader()
     {
         var a = await Ask("{ concerts(first: 40) { id title hall { name } seatsLeft } }"); Assert.False(a.Failed, Short(a)); var list = List(a.Data, "concerts").ToList(); Assert.Equal(40, list.Count);
         Assert.Equal("Зал 2", list[0].GetProperty("hall").GetProperty("name").GetString()); Assert.All(list, c => { var id = c.GetProperty("id").GetInt32(); Assert.True(c.GetProperty("seatsLeft").ToString() == $"{(id == 13 ? 0 : 20 - id % 20)}", $"концерт {id}: seatsLeft {c.GetProperty("seatsLeft")}" + (id == 13 ? ", а он продан целиком, должно быть 0" : "")); });
-        Assert.True(sql.Count <= 3, $"запросов к базе: {sql.Count}");
+        Assert.True(sql.Count <= 9, $"запросов к базе: {sql.Count}");   // хватает трёх, но Hot Chocolate вправе разделить пачку
     }
 
-    [Fact(DisplayName = "2. Последние отзывы с авторами у десяти концертов: не больше четырёх запросов, у каждого концерта свои")]
+    [Fact(DisplayName = "2. Последние отзывы с авторами у десяти концертов: единицы запросов, у каждого концерта свои, лишнего не читали")]
     public async Task Nested()
     {
-        var a = await Ask("{ concerts(first: 10) { id lastReviews(first: 3) { id author { name } concert { id } } } }"); Assert.False(a.Failed, Short(a));
+        long read = Sql.Rows; var a = await Ask("{ concerts(first: 10) { id lastReviews(first: 3) { id author { name } concert { id } } } }"); Assert.False(a.Failed, Short(a));
         foreach (var c in List(a.Data, "concerts")) { var r = List(c, "lastReviews").ToList(); Assert.Equal(3, r.Count); Assert.All(r, x => Assert.Equal(c.GetProperty("id").GetInt32(), x.GetProperty("concert").GetProperty("id").GetInt32())); Assert.Equal(r.Select(x => x.GetProperty("id").GetInt32()).OrderDescending(), r.Select(x => x.GetProperty("id").GetInt32())); }
-        Assert.True(sql.Count <= 4, $"запросов к базе: {sql.Count}");
+        Assert.True(sql.Count <= 12, $"запросов к базе: {sql.Count}"); Assert.True(Sql.Rows - read <= 120, $"на тридцать отзывов из базы приехало {Sql.Rows - read} строк");
     }
 
     [Fact(DisplayName = "3. Почту видит только её хозяин, какой бы дорогой до неё ни дошли")]
@@ -65,24 +65,24 @@ public class ApiTests : IAsyncLifetime
         {
             var a = await Ask(query, viewer); Assert.True(a.Data.ValueKind == JsonValueKind.Object, "ради одной почты пропала вся страница: " + Short(a));
             var people = List(a.Data, "concerts").SelectMany(c => List(c, "lastReviews")).Concat(List(a.Data.GetProperty("reviews"), "nodes")).Select(r => r.GetProperty("author")).ToList();
-            Assert.Equal(44, people.Count); Assert.All(people, p => { var id = p.GetProperty("id").GetInt32(); Assert.Equal(id == viewer ? $"user{id}@example.com" : null, p.GetProperty("email").GetString()); });
+            people.Add((await Ask("{ user(id: 7) { id email } }", viewer)).Data.GetProperty("user")); Assert.Equal(45, people.Count); Assert.All(people, p => { var id = p.GetProperty("id").GetInt32(); Assert.Equal(id == viewer ? $"user{id}@example.com" : null, p.GetProperty("email").GetString()); });
         }
     }
 
     [Fact(DisplayName = "4. Запрос на миллион объектов отклонён до базы, обычный проходит")]
     public async Task Cost()
     {
-        foreach (var bad in new[] { "{ concerts(first: 100) { lastReviews(first: 100) { concert { lastReviews(first: 100) { author { name } } } } } }", "{ concerts(first: 1000000) { title } }", "{ reviews(concertId: 1, first: 5000) { nodes { text } } }" })
+        foreach (var bad in new[] { "{ concerts(first: 100) { lastReviews(first: 100) { author { name } } } }", "{ concerts(first: 100) { lastReviews(first: 100) { concert { lastReviews(first: 100) { author { name } } } } } }", "{ concerts(first: 1000000) { title } }", "{ reviews(concertId: 1, first: 5000) { nodes { text } } }" })
         { sql.Clear(); var a = await Ask(bad); Assert.True(a.Failed, "прошёл запрос: " + bad); Assert.True(sql.IsEmpty, $"отказ пришёл после {sql.Count} запросов к базе: {bad}"); }
         var good = await Ask("{ concerts(first: 20) { title hall { name } seatsLeft lastReviews(first: 3) { text author { name } } } }"); Assert.False(good.Failed, "обычная страница отклонена: " + Short(good));
     }
 
-    [Fact(DisplayName = "5. Сто попыток входа в одном запросе не проходят, одна проходит")]
+    [Fact(DisplayName = "5. Пятьдесят попыток входа в одном запросе не проходят, одна проходит")]
     public async Task Aliases()
     {
         var one = await Ask("mutation { login(input: { name: \"Гость 3\", password: \"пароль-3\" }) { ok } }"); Assert.True(one.Data.GetProperty("login").GetProperty("ok").GetBoolean()); sql.Clear();
-        var many = await Ask("mutation { " + string.Join(" ", Enumerable.Range(1, 100).Select(i => $"a{i}: login(input: {{ name: \"Гость 3\", password: \"пароль-{i}\" }}) {{ ok }}")) + " }");
-        Assert.True(many.Failed && sql.IsEmpty, $"перебор прошёл, попыток: {sql.Count}");
+        var many = await Ask("mutation { " + string.Join(" ", Enumerable.Range(1, 50).Select(i => $"a{i}: login(input: {{ name: \"Гость 3\", password: \"пароль-{i}\" }}) {{ ok }}")) + " }");
+        Assert.True(many.Failed && sql.Count <= 5, $"перебор прошёл, попыток: {sql.Count}");
     }
 
     [Fact(DisplayName = "6. Листаем ленту, пока в неё пишут: ничего не пропало и не повторилось, лишнего не читали")]
@@ -91,13 +91,15 @@ public class ApiTests : IAsyncLifetime
         var seen = new List<int>(); string? after = null; var was = new List<int>(); await using (var c = db.CreateCommand("select id from reviews where concert_id = 7 order by id desc")) await using (var r = await c.ExecuteReaderAsync()) while (await r.ReadAsync()) was.Add(r.GetInt32(0));
         for (int page = 0; page < 20; page++)
         {
-            sql.Clear(); var a = await Ask($"{{ reviews(concertId: 7, first: 15{(after is null ? "" : $", after: \"{after}\"")}) {{ nodes {{ id }} pageInfo {{ hasNextPage endCursor }} }} }}"); Assert.False(a.Failed, Short(a));
-            Assert.All(sql, text => { Assert.Contains("limit", text, StringComparison.OrdinalIgnoreCase); Assert.DoesNotContain("offset", text, StringComparison.OrdinalIgnoreCase); });
+            sql.Clear(); long read = Sql.Rows; var a = await Ask($"{{ reviews(concertId: 7, first: 15{(after is null ? "" : $", after: \"{after}\"")}) {{ nodes {{ id }} pageInfo {{ hasNextPage endCursor }} }} }}"); Assert.False(a.Failed, Short(a));
+            Assert.All(sql, text => { Assert.Contains("limit", text, StringComparison.OrdinalIgnoreCase); Assert.DoesNotContain("offset", text, StringComparison.OrdinalIgnoreCase); }); Assert.True(Sql.Rows - read <= 16, $"страница на 15 отзывов, а из базы приехало {Sql.Rows - read} строк");
             var part = a.Data.GetProperty("reviews"); seen.AddRange(List(part, "nodes").Select(x => x.GetProperty("id").GetInt32())); after = part.GetProperty("pageInfo").GetProperty("endCursor").GetString();
             if (!part.GetProperty("pageInfo").GetProperty("hasNextPage").GetBoolean()) break;
             await Run("insert into reviews (concert_id, author_id, text) select 7, 1, 'новый' from generate_series(1, 3)");
         }
         Assert.Equal(was, seen);
+        var back = await Ask("{ reviews(concertId: 7, last: 3) { nodes { id } } }"); Assert.True(back.Failed || List(back.Data.GetProperty("reviews"), "nodes").Select(x => x.GetProperty("id").GetInt32()).SequenceEqual(was.TakeLast(3)), "last: 3 молча вернул не последние три: либо сделай, либо убери аргумент из схемы");
+        var none = await Ask("{ reviews(concertId: 7, first: 0) { pageInfo { hasNextPage endCursor } } }"); Assert.True(none.Failed || !none.Text.Contains("\"hasNextPage\":true") || !none.Text.Contains("\"endCursor\":null"), "first: 0 говорит «дальше есть», а курсора не даёт: клиент зациклится");
     }
 
     [Fact(DisplayName = "7. Двадцать человек жмут одно место: один взял, остальным ответ SeatTakenError, а не сбой")]

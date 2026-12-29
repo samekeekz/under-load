@@ -6,7 +6,7 @@ namespace UnderLoad;
 /// <param name="lease">На сколько обработчик берёт покупку себе. Молчит дольше: её забирает другой.</param>
 public class Checkout(NpgsqlDataSource db, ISeats seats, IBank bank, TimeSpan lease)
 {
-    record Saga(long OrderId, int Step, bool Undoing, int Attempt, int ConcertId, int Seat, decimal Amount);
+    record Saga(long OrderId, int Taken, int Step, bool Undoing, int Attempt, int ConcertId, int Seat, decimal Amount);
     const int Parallel = 16;
 
     /// <summary>Принять заказ и сразу ответить. Остальное сделает RunAsync.</summary>
@@ -42,16 +42,16 @@ public class Checkout(NpgsqlDataSource db, ISeats seats, IBank bank, TimeSpan le
     async Task<Saga?> TakeAsync(CancellationToken stop)
     {
         await using var take = db.CreateCommand("""
-            update sagas s set next_at = now() + $1
+            update sagas s set next_at = now() + $1, taken = taken + 1
             from orders o
             where o.id = s.order_id and s.order_id = (
               select order_id from sagas where finished_at is null and next_at <= now()
               order by next_at limit 1 for update skip locked)
-            returning s.order_id, s.step, s.undoing, s.attempt, o.concert_id, o.seat, o.amount
+            returning s.order_id, s.taken, s.step, s.undoing, s.attempt, o.concert_id, o.seat, o.amount
             """);
         take.Parameters.Add(new() { Value = lease });
         await using var row = await take.ExecuteReaderAsync(stop);
-        return await row.ReadAsync(stop) ? new(row.GetInt64(0), row.GetInt32(1), row.GetBoolean(2), row.GetInt32(3), row.GetInt32(4), row.GetInt32(5), row.GetDecimal(6)) : null;
+        return await row.ReadAsync(stop) ? new(row.GetInt64(0), row.GetInt32(1), row.GetInt32(2), row.GetBoolean(3), row.GetInt32(4), row.GetInt32(5), row.GetInt32(6), row.GetDecimal(7)) : null;
     }
 
     async Task StepAsync(Saga saga, CancellationToken stop)
@@ -65,14 +65,14 @@ public class Checkout(NpgsqlDataSource db, ISeats seats, IBank bank, TimeSpan le
         catch (Refused e) when (!saga.Undoing)   // это ответ, а не сбой: идём назад
         {
             await Sql("""
-                with s as (update sagas set undoing = true, attempt = 0, next_at = now() where order_id = $1 and step = $2 and not undoing returning order_id)
+                with s as (update sagas set undoing = true, attempt = 0, next_at = now() where order_id = $1 and taken = $2 returning order_id)
                 update orders set reason = $3 where id in (select order_id from s)
-                """, stop, saga.OrderId, saga.Step, e.Message);
+                """, stop, saga.OrderId, saga.Taken, e.Message);
         }
         catch (Exception e) when (e is not NpgsqlException && !stop.IsCancellationRequested)   // не знаем, успел ли сосед: повторим тот же шаг с тем же ключом
         {
             var pause = TimeSpan.FromMilliseconds(Math.Min(30_000, 100 << Math.Min(saga.Attempt, 8)));
-            await Sql("update sagas set attempt = attempt + 1, next_at = now() + $4 where order_id = $1 and step = $2 and undoing = $3", stop, saga.OrderId, saga.Step, saga.Undoing, pause);
+            await Sql("update sagas set attempt = attempt + 1, next_at = now() + $3 where order_id = $1 and taken = $2", stop, saga.OrderId, saga.Taken, pause);
         }
     }
 
@@ -87,10 +87,10 @@ public class Checkout(NpgsqlDataSource db, ISeats seats, IBank bank, TimeSpan le
                 var done = await Sql("""
                     with s as (
                       update sagas set step = 3, finished_at = now()
-                      where order_id = $1 and step = 2 and not undoing and not (select cancelled from concerts where id = $2)
+                      where order_id = $1 and taken = $2 and not (select cancelled from concerts where id = $3)
                       returning order_id)
                     update orders set status = 'confirmed' where id in (select order_id from s)
-                    """, ct, saga.OrderId, saga.ConcertId);
+                    """, ct, saga.OrderId, saga.Taken, saga.ConcertId);
                 if (done == 0 && await CancelledAsync(saga.ConcertId, ct)) throw new Refused("концерт отменён");
                 return;
         }
@@ -105,17 +105,18 @@ public class Checkout(NpgsqlDataSource db, ISeats seats, IBank bank, TimeSpan le
             case 1: await seats.ReleaseAsync(saga.OrderId, saga.Seat, ct); break;
             case 0:
                 await Sql("""
-                    with s as (update sagas set finished_at = now() where order_id = $1 and step = 0 and undoing returning order_id)
+                    with s as (update sagas set finished_at = now() where order_id = $1 and taken = $2 returning order_id)
                     update orders set status = 'cancelled' where id in (select order_id from s)
-                    """, ct, saga.OrderId);
+                    """, ct, saga.OrderId, saga.Taken);
                 return;
         }
         await SaveAsync(saga, saga.Step - 1, undoing: true, ct);
     }
 
-    /// <summary>Записать, куда дошли. Условие на прежний шаг: опоздавший, у которого покупку уже забрали, ничего не испортит.</summary>
+    /// <summary>Записать, куда дошли. Условие на номер аренды: опоздавший, у которого покупку уже забрали, ничего не испортит.
+    /// Сравнить шаг мало: новый хозяин может стоять на том же шаге.</summary>
     Task SaveAsync(Saga was, int step, bool undoing, CancellationToken ct) =>
-        Sql("update sagas set step = $4, undoing = $5, attempt = 0, next_at = now() where order_id = $1 and step = $2 and undoing = $3", ct, was.OrderId, was.Step, was.Undoing, step, undoing);
+        Sql("update sagas set step = $3, undoing = $4, attempt = 0, next_at = now() where order_id = $1 and taken = $2", ct, was.OrderId, was.Taken, step, undoing);
 
     async Task<bool> CancelledAsync(int concertId, CancellationToken ct)
     {

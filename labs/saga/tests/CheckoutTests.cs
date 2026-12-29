@@ -37,7 +37,7 @@ public class CheckoutTests : IAsyncLifetime
     public async Task Happy()
     {
         world.Fault = (_, _, ct) => Task.Delay(300, ct); var w = Stopwatch.StartNew(); await Buy(41);
-        Assert.True(w.Elapsed.TotalMilliseconds < 250 && world.Log.IsEmpty, "StartAsync ждал чужие сервисы"); Assert.Equal("pending", await Order(41));
+        Assert.True(world.Log.IsEmpty && world.Inside == 0, "StartAsync ждал чужие сервисы"); Assert.Equal("pending", await Order(41));
         Start(); await Finish(41, "confirmed"); Assert.Equal(41, world.Seats[12]); Assert.Equal([18_000m], world.Charged.Values);
     }
 
@@ -81,11 +81,12 @@ public class CheckoutTests : IAsyncLifetime
         }
     }
 
-    [Fact(DisplayName = "7. Возврат трижды не прошёл: повторяли, пока не вернули")]
+    [Fact(DisplayName = "7. Возврат шесть раз не прошёл, и даже отказ не повод сдаться: повторяли всё реже, пока не вернули")]
     public async Task RefundRetries()
     {
-        int tries = 0; world.Fault = async (name, after, _) => { if (name == "списать" && after) await Sql("update concerts set cancelled = true where id = 2"); if (name == "вернуть" && !after && ++tries <= 3) throw new IOException("связь оборвалась"); };
-        Start(); await Buy(41, concert: 2); await Finish(41, "cancelled", 12); Assert.Single(world.Refunded); Assert.Empty(world.Seats);
+        var tries = new List<double>(); var w = Stopwatch.StartNew(); world.Fault = async (name, after, _) => { if (name == "списать" && after) await Sql("update concerts set cancelled = true where id = 2"); if (name == "вернуть" && !after) { tries.Add(w.Elapsed.TotalSeconds); if (tries.Count <= 6) throw tries.Count % 2 == 0 ? new Refused("касса закрыта") : new IOException("связь оборвалась"); } };
+        Start(); await Buy(41, concert: 2); await Finish(41, "cancelled", 30); Assert.Single(world.Refunded); Assert.Empty(world.Seats);
+        var gaps = tries.Zip(tries.Skip(1), (a, b) => b - a).ToList(); Assert.True(gaps[5] > 3 * gaps[1], $"пауза должна расти, а было: {string.Join(", ", gaps.Select(g => $"{g:0.0} с"))}");
     }
 
     [Fact(DisplayName = "8. Три экземпляра и шестьдесят покупок: одну покупку не ведут двое")]
@@ -106,6 +107,30 @@ public class CheckoutTests : IAsyncLifetime
         for (int i = 2; i <= 30; i++) await Buy(i, seat: i);
         for (var w = Stopwatch.StartNew(); await One<long>("select count(*) from orders where status = 'confirmed'") < 29; await Task.Delay(50)) Assert.True(w.Elapsed.TotalSeconds < 2.5, "одна зависшая покупка держит остальные");
         await Finish(1, "confirmed", 25); Assert.Equal(30, world.Charged.Count); await Task.Delay(500); Assert.True(world.Inside == 0, "зависший вызов так и висит, хотя покупку уже доделал другой: у вызова должен быть свой срок");
+    }
+
+    [Theory(DisplayName = "11. Обработчик замер дольше аренды и очнулся, когда покупку уже ведёт другой: он ничего не испортил")]
+    [InlineData(true)] [InlineData(false)]
+    public async Task Late(bool refused)
+    {
+        // Первый «списать» замирает и токен не слушает, как поток под сборкой мусора. Очнётся, только когда второй уже занят тем же шагом.
+        int call = 0; var second = new TaskCompletionSource(); world.Fault = async (name, after, _) => { if (name != "списать" || after) return; if (Interlocked.Increment(ref call) == 1) { await second.Task.WaitAsync(TimeSpan.FromSeconds(8)); await Task.Delay(150); throw refused ? new Refused("банк передумал") : new IOException("связь оборвалась"); } if (call == 2) { second.TrySetResult(); await Task.Delay(500); } };
+        Start(1); Start(1); await Buy(41); await second.Task.WaitAsync(TimeSpan.FromSeconds(8)); await Task.Delay(1200); await Finish(41, "confirmed"); Assert.Equal([18_000m], world.Charged.Values); Assert.Equal(41, world.Seats[12]); Assert.True(call == 2, $"списать звали {call} раза, хватило бы двух");
+    }
+
+    [Fact(DisplayName = "12. Сервер убит посреди приёма заказа: нет заказа, о котором забыли")]
+    public async Task Accept()
+    {
+        // Заперта каждая таблица, кроме заказов и концертов. Кто пишет заказ отдельной командой, успеет только её.
+        await using (var hold = await db.OpenConnectionAsync())
+        {
+            await using var t = await hold.BeginTransactionAsync();
+            await using (var c = new NpgsqlCommand("do $$ declare t text; begin for t in select tablename from pg_tables where schemaname = 'public' and tablename not in ('orders', 'concerts') loop execute format('lock table %I in access exclusive mode', t); end loop; end $$", hold)) await c.ExecuteNonQueryAsync();
+            using var kill = new CancellationTokenSource(700); try { await New().StartAsync(41, 1, 12, 18_000, kill.Token); } catch (Exception e) when (e is OperationCanceledException or NpgsqlException) { }
+            await t.RollbackAsync();
+        }
+        Start(); long left = 1; for (var w = Stopwatch.StartNew(); left > 0 && w.Elapsed.TotalSeconds < 6; await Task.Delay(100)) left = await One<long>("select count(*) from orders where status = 'pending'");
+        Assert.True(left == 0, "заказ в базе есть, а вести его некому: сервер упал между двумя записями");
     }
 
     [Fact(DisplayName = "10. Дважды нажали «купить», а застрявшие покупки видно")]
