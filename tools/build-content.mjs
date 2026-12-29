@@ -84,7 +84,7 @@ function render(b, w) {
     case 'run': { const { output, match, rows, error, ...shown } = b; return shown; } // чего ждём от примера, знает только проверка
     case 'predict': case 'q': return { ...b, q: question(b.q, w) };
     case 'quiz': return { ...b, list: b.list.map((q) => question(q, w)) };
-    case 'task': return { ...b, text: markdown(b.text, w), hints: b.hints.map((h) => markdown(h, w)), bad: undefined };
+    case 'task': return { ...b, text: markdown(b.text, w), hints: b.hints.map((h) => markdown(h, w)), bads: undefined };
     case 'order': return { ...b, text: inline(b.text, w), items: b.items.map((x) => inline(x, w)), why: inline(b.why, w) };
     case 'bug': return { ...b, text: inline(b.text, w), code: codeLines(b.code, b.lang), why: inline(b.why, w), ...(b.hint && { hint: inline(b.hint, w) }) };
     case 'explain': return { ...b, text: inline(b.text, w), points: b.points.map((p) => inline(p, w)), sample: inline(b.sample, w) };

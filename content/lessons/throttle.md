@@ -108,6 +108,9 @@ var clock = Stopwatch.StartNew();
 var answers = await Task.WhenAll(Enumerable.Range(0, 40).Select(i => gate.Run(() => Work(i))));
 T.Check("Одновременно не больше четырёх", peak <= 4, $"было {peak}");
 T.Check("Но и не по одному", peak >= 3 && clock.ElapsedMilliseconds < 700, $"пик {peak}, ушло {clock.ElapsedMilliseconds} мс");
+now = peak = 0; var narrow = new Gate(2);
+await Task.WhenAll(Enumerable.Range(0, 12).Select(i => narrow.Run(() => Work(i))));
+T.Equal("Другой предел тоже соблюдается: два", 2, peak);
 T.Check("Ответы на местах", answers.Select((x, i) => x == i * 2).All(x => x));
 int errors = 0;
 for (int i = 0; i < 6; i++)
@@ -130,6 +133,18 @@ public class Gate(int limit)
         var result = await action();
         passes.Release();
         return result;
+    }
+}
+--- bad
+public class Gate(int limit)
+{
+    private readonly SemaphoreSlim passes = new(4);
+
+    public async Task<T> Run<T>(Func<Task<T>> action)
+    {
+        await passes.WaitAsync();
+        try { return await action(); }
+        finally { passes.Release(); }
     }
 }
 --- hint
@@ -223,7 +238,7 @@ Console.WriteLine(sent);
 + 0
 - 100
 - Число от 0 до 100, каждый раз разное
-> `Parallel.ForEach` ждёт обычные методы. Асинхронная лямбда для него превращается в `async void`: он запустил все сто, никого не дождался и пошёл дальше. Ни предела, ни ошибок. Для `await` внутри нужен только `ForEachAsync`.
+> `Parallel.ForEach` ждёт обычные методы. Асинхронная лямбда для него превращается в `async void`: он запустил все сто, никого не дождался и пошёл дальше. Предела нет, а первая же ошибка внутри уронит весь процесс. Для `await` внутри нужен только `ForEachAsync`.
 :::
 
 | Что нужно | Чем делать |
@@ -301,15 +316,34 @@ public class Outbox(Func<int, Task> send)
 --- tests
 int now = 0, peak = 0, put = 0, most = 0; var sent = new ConcurrentBag<int>();
 void Max(ref int box, int n) { int was; while ((was = Volatile.Read(ref box)) < n) Interlocked.CompareExchange(ref box, n, was); }
-var outbox = new Outbox(async id => { Max(ref peak, Interlocked.Increment(ref now)); await Task.Delay(8); sent.Add(id); Interlocked.Decrement(ref now); });
-var work = outbox.Work();
+var outbox = new Outbox(async id => { Max(ref peak, Interlocked.Increment(ref now)); await Task.Delay(id == 299 ? 80 : 8); sent.Add(id); Interlocked.Decrement(ref now); });
+int atEnd = 0;
+var work = outbox.Work().ContinueWith(_ => atEnd = sent.Count, TaskContinuationOptions.ExecuteSynchronously);
 var filling = Task.Run(async () => { for (int i = 0; i < 300; i++) { await outbox.Put(i); Interlocked.Increment(ref put); Max(ref most, put - sent.Count); } outbox.Finish(); });
 var both = Task.WhenAll(work, filling);
 bool ended = await Task.WhenAny(both, Task.Delay(5000)) == both;
 T.Check("Work закончился после Finish", ended, "прошло 5 секунд, а он всё ждёт");
+T.Check("Work не закончился раньше последнего письма", !ended || atEnd == 300, $"Work закончился, когда ушло {atEnd} из 300");
 T.Check("Все 300 писем ушли по одному разу", sent.Count == 300 && sent.Distinct().Count() == 300, $"ушло {sent.Count}, разных {sent.Distinct().Count()}");
 T.Equal("Отправляют трое", 3, peak);
 T.Check("Очередь не длиннее пятидесяти", most <= 55, $"накопилось {most}");
+--- bad
+public class Outbox(Func<int, Task> send)
+{
+    private readonly Channel<int> queue = Channel.CreateBounded<int>(50);
+
+    public async Task Put(int letter) => await queue.Writer.WriteAsync(letter);
+
+    public void Finish() => queue.Writer.Complete();
+
+    public Task Work() => Task.WhenAny(One(), One(), One());
+
+    private async Task One()
+    {
+        await foreach (var letter in queue.Reader.ReadAllAsync())
+            await send(letter);
+    }
+}
 --- hint
 Предел задаёт `Channel.CreateBounded<int>(50)`. По умолчанию запись в полный канал ждёт, так что `Put` менять не нужно.
 --- hint
@@ -374,7 +408,7 @@ T.Check("Очередь не длиннее пятидесяти", most <= 55, $
 ::: sources
 статья | англ | Stephen Toub, «An Introduction to System.Threading.Channels» | https://devblogs.microsoft.com/dotnet/an-introduction-to-system-threading-channels/ | Автор каналов сначала пишет свой в десять строк, потом показывает настоящий.
 документация | рус | Microsoft: каналы | https://learn.microsoft.com/ru-ru/dotnet/core/extensions/channels | Все режимы полной очереди и готовые шаблоны.
-видео | рус | Raw Coding, каналы C# | https://www.youtube.com/watch?v=E0Ld7ZgE4oY | Каналы на живом коде.
+видео | англ | Raw Coding, каналы C# | https://www.youtube.com/watch?v=E0Ld7ZgE4oY | Каналы на живом коде.
 видео | англ | Working with Channels in .NET | https://learn.microsoft.com/en-us/shows/on-dotnet/working-with-channels-in-net | Разговор с авторами: зачем каналы, если есть `BlockingCollection`.
 документация | англ | Parallel.ForEachAsync | https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.parallel.foreachasync | Точные правила: что при ошибке, что при отмене.
 :::

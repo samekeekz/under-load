@@ -60,9 +60,12 @@ public class BoxOfficeTests
     [Fact(DisplayName = "5. Покупка и перевод вместе: ни блокировки, ни потерянных денег")]
     public void Mixed()
     {
-        var people = People(6, 500); var office = new BoxOffice(120, people, 5); var names = people.Keys.Order().ToArray();
-        Together(8, i => { for (int k = 0; k < 5_000; k++) { office.Buy((i * 17 + k) % 120, names[(i + k) % 6]); office.Transfer(names[(i * 5 + k) % 6], names[(i + k * 7) % 6], 1); } });
-        Assert.Equal(6 * 500 - office.Sold * 5, people.Keys.Sum(office.Balance)); Assert.Equal(office.Sold, Enumerable.Range(0, 120).Count(s => office.Owner(s) is not null));
+        for (int round = 0; round < 60; round++) // места раскупают быстро, поэтому много коротких кругов вместо одного длинного
+        {
+            var people = People(6, 500); var office = new BoxOffice(120, people, 5); var names = people.Keys.Order().ToArray();
+            Together(8, i => { for (int k = 0; k < 120; k++) { office.Buy((i * 17 + k) % 120, names[(i + k) % 6]); office.Transfer(names[(i * 5 + k) % 6], names[(i + k * 7) % 6], 1); } });
+            Assert.Equal(6 * 500 - office.Sold * 5, people.Keys.Sum(office.Balance)); Assert.Equal(office.Sold, Enumerable.Range(0, 120).Count(s => office.Owner(s) is not null));
+        }
     }
 
     [Fact(DisplayName = "6. Отчёт не останавливает продажу и показывает один момент")]
@@ -77,12 +80,34 @@ public class BoxOfficeTests
         Assert.Equal($"продано {lines.Count - 1}", lines[0]);
     }
 
-    [Fact(DisplayName = "7. Замки остались мелкими: переводы разных людей идут параллельно с покупками")]
-    public void NotOneBigLock()
+    [Fact(DisplayName = "7. Переводы не ждут отчёта")]
+    public void TransfersDuringReport()
     {
-        // Один большой замок на всё делает переводы и покупки очередью. Здесь проверяется грубо: переводы не ждут долгого отчёта.
         var office = new BoxOffice(50, People(4, 1000), 1); for (int s = 0; s < 50; s++) office.Buy(s, "покупатель 00");
         using var printing = new ManualResetEventSlim(); var report = new Thread(() => office.Report(_ => { printing.Set(); Thread.Sleep(10); })) { IsBackground = true }; report.Start(); Assert.True(printing.Wait(Patience));
         var clock = Stopwatch.StartNew(); for (int k = 0; k < 1000; k++) office.Transfer("покупатель 02", "покупатель 03", 1); Assert.True(clock.ElapsedMilliseconds < 200, $"переводы ждали отчёт {clock.ElapsedMilliseconds} мс"); Assert.True(report.Join(Patience));
+    }
+
+    [Fact(DisplayName = "8. Денег хватает: ни один перевод не отвергнут, и деньги дошли")]
+    public void NoFalseRefusals()
+    {
+        var people = People(4, 1_000_000); var office = new BoxOffice(1, people, 10); var names = people.Keys.Order().ToArray(); int refused = 0;
+        Together(8, i => { for (int k = 0; k < 20_000; k++) if (!office.Transfer(names[(i + k) % 4], names[(i + k + 1) % 4], 1)) Interlocked.Increment(ref refused); });
+        Assert.Equal(0, refused);
+        Assert.True(office.Transfer(names[0], names[1], 100_000)); Assert.Equal(900_000, office.Balance(names[0])); Assert.Equal(1_100_000, office.Balance(names[1]));
+    }
+
+    [Fact(DisplayName = "9. Отчёт посреди продажи: число в шапке равно числу строк")]
+    public void ReportIsOneMoment()
+    {
+        for (int round = 0; round < 20; round++)
+        {
+            var office = new BoxOffice(4000, People(1, 1_000_000), 1); int selling = 4;
+            Together(5, i =>
+            {
+                if (i < 4) { for (int s = i; s < 4000; s += 4) office.Buy(s, "покупатель 00"); Interlocked.Decrement(ref selling); return; }
+                while (Volatile.Read(ref selling) > 0) { var lines = new List<string>(); office.Report(lines.Add); if (lines[0] != $"продано {lines.Count - 1}") throw new Exception($"в шапке «{lines[0]}», а строк {lines.Count - 1}"); }
+            });
+        }
     }
 }

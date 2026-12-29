@@ -144,6 +144,49 @@ T.Check("160 000 встречных переводов дошли до конц�
 T.Equal("Билеты не потерялись", 4000, wallets.Sum(w => w.Tickets));
 T.Equal("Никто не ушёл в минус", 0, negative);
 T.Equal("Не хватает билетов: отказ", false, Exchange.Transfer(new Wallet(10, 1), new Wallet(11, 0), 5));
+var (giver, taker) = (new Wallet(10, 5), new Wallet(11, 0));
+T.Check("Билетов хватает: перевод прошёл", Exchange.Transfer(giver, taker, 3) && giver.Tickets == 2 && taker.Tickets == 3, $"стало {giver.Tickets} и {taker.Tickets}");
+var (left, right) = (new Wallet(1, 1_000_000), new Wallet(2, 1_000_000)); int refused = 0;
+var pair = Enumerable.Range(0, 4).Select(n => new Thread(() => { for (int i = 0; i < 20_000; i++) if (!(n % 2 == 0 ? Exchange.Transfer(left, right, 1) : Exchange.Transfer(right, left, 1))) Interlocked.Increment(ref refused); })).ToArray();
+foreach (var t in pair) t.Start();
+foreach (var t in pair) t.Join();
+T.Equal("Билетов полно: ни одного отказа", 0, refused);
+--- bad
+public class Wallet(int id, int tickets)
+{
+    public int Id { get; } = id;
+    public int Tickets { get; set; } = tickets;
+}
+
+public static class Exchange
+{
+    public static bool Transfer(Wallet from, Wallet to, int count) => false;
+}
+--- bad
+public class Wallet(int id, int tickets)
+{
+    public int Id { get; } = id;
+    public int Tickets { get; set; } = tickets;
+}
+
+public static class Exchange
+{
+    public static bool Transfer(Wallet from, Wallet to, int count)
+    {
+        lock (from)
+        {
+            if (!Monitor.TryEnter(to)) return false;
+            try
+            {
+                if (from.Tickets < count) return false;
+                from.Tickets -= count;
+                to.Tickets += count;
+                return true;
+            }
+            finally { Monitor.Exit(to); }
+        }
+    }
+}
 --- hint
 У кошельков есть `Id`. Пусть первым всегда берётся замок того, у кого номер меньше.
 --- hint
@@ -240,13 +283,13 @@ Console.WriteLine($"Печать снаружи:      {Measure(false)} мс");
 
 ::: order
 ? Сервис завис в проде. Расставь шаги.
-1. Снять стеки потоков: `dotnet-stack report -p <pid>`
-2. Найти потоки, которые стоят в `Monitor.Enter`
-3. Понять, какой замок каждый держит, а какой ждёт
-4. Найти круг: А ждёт Б, Б ждёт А
-5. Перезапустить сервис, чтобы люди могли работать
+1. Снять улики: `dotnet-stack report -p <pid>` и дамп `dotnet-dump collect -p <pid>`
+2. Перезапустить сервис, чтобы люди могли работать
+3. Найти в стеках потоки, которые стоят в `Monitor.Enter` или `Lock.EnterScope`
+4. По коду в стеке понять, какой замок каждый уже взял, а какой ждёт
+5. Найти круг: А ждёт Б, Б ждёт А
 6. Ввести один порядок замков и тест на встречные вызовы
-> Сначала улики, потом перезапуск: после него стеков уже не будет. Снять их занимает секунды. Для полного разбора есть `dotnet-dump` и команда `syncblk`, она покажет владельца каждого замка.
+> Улики раньше перезапуска: после него стеков уже не будет. А разбирать можно спокойно, когда люди снова работают. В дампе помогает команда `syncblk`: она показывает владельцев замков, но только взятых на обычном `object`. Замки `System.Threading.Lock` она не видит.
 :::
 
 ::: explain

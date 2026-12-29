@@ -43,7 +43,7 @@ async function work(lang) {
       const extra = lang === 'cs' ? { tests: b.tests, rules: b.rules } : { check: b.check, before: b.before }, why = (r) => short(r.diagnostics?.filter((d) => d.error).map((d) => `${d.file}:${d.line} ${d.message}`).join('; ') || r.error || (r.hung && 'завис') || (r.tests ?? r.checks ?? []).filter((t) => !t.ok).map((t) => `${t.name}: ${t.detail}`).join('; ') || r.text);
       const right = await run(b.solution, extra); say(right.solved, where + ' эталон', why(right));
       const raw = await run(b.start, extra); say(!raw.solved, where + ' заготовка', raw.solved ? 'прошла, задание ничего не проверяет' : why(raw));
-      if (b.bad) { const r = await run(b.bad, extra); say(!r.solved, where + ' плохой вариант', r.solved ? 'прошёл' : why(r)); }
+      for (const [i, code] of (b.bads ?? []).entries()) { const r = await run(code, extra); say(!r.solved, `${where} плохой вариант ${i + 1}`, r.solved ? 'прошёл' : why(r)); }
     }
   }
   await page.close();

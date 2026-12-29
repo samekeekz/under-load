@@ -27,7 +27,7 @@ min: 55
 | `insert`, `update`, `delete` | `alter` и обычному `create index`, но не друг другу |
 | `create index` | всем, кто пишет, и `alter` |
 | `create index concurrently`, `vacuum` | друг другу и `alter`, но не записи |
-| `alter table` | вообще всем |
+| почти любой `alter table` | вообще всем |
 
 ::: bug
 ? Миграция запускается днём. Какая строка превращает её в аварию?
@@ -93,7 +93,7 @@ await using var tx = await db.Database.BeginTransactionAsync();
 foreach (var item in cart.Items)
 {
     await db.Database.ExecuteSqlAsync(
-        $"update stock set left = left - {item.Count} where id = {item.Id}");
+        $"update stock set seats = seats - {item.Count} where id = {item.Id}");
 }
 await tx.CommitAsync();
 ```
@@ -141,7 +141,7 @@ where id in (
 )
 returning id;
 --- check
-{"code":[["yes","for\\s+(no\\s+key\\s+)?update\\s+skip\\s+locked","Запертые строки пропускаются"]],"try":[{"name":"Взято ровно 10 задач","sql":"select count(*) from jobs where status = 'taken' and worker = 'w1'","rows":"^10$"},{"name":"Это самые старые из новых","sql":"select coalesce(max(created_at) filter (where status = 'taken') < min(created_at) filter (where status = 'new'), false) from jobs","rows":"^t"},{"name":"Готовые не тронуты","sql":"select count(*) from jobs where status = 'done'","rows":"^33$"}]}
+{"code":[["yes","for\\s+(no\\s+key\\s+)?update\\s+(of\\s+\\w+\\s+)?skip\\s+locked","Запертые строки пропускаются"]],"try":[{"name":"Взято ровно 10 задач","sql":"select count(*) from jobs where status = 'taken' and worker = 'w1'","rows":"^10$"},{"name":"Это самые старые из новых","sql":"select coalesce(max(created_at) filter (where status = 'taken') < min(created_at) filter (where status = 'new'), false) from jobs","rows":"^t"},{"name":"Готовые не тронуты","sql":"select count(*) from jobs where status = 'done'","rows":"^33$"}]}
 --- bad
 update jobs set status = 'taken', worker = 'w1'
 where id in (select id from jobs where status = 'new' order by created_at limit 10)
@@ -177,7 +177,7 @@ where cardinality(pg_blocking_pids(a.pid)) > 0
 ? Иногда запирать нечего: «этот отчёт не должен строиться дважды одновременно», а строки под него нет. Что подойдёт?
 + `pg_advisory_xact_lock(число)`: замок на придуманный тобой номер
 - `lock table orders`
-  > Остановит всех, кто пишет в `orders`.
+  > Остановит всех, кто работает с `orders`, даже читателей.
 - `for update` на пустой выборке
   > Запирать нечего, замка не будет.
 > Рекомендательный замок не привязан к данным. База только следит, чтобы номер держал кто-то один. Снимется сам в конце транзакции.

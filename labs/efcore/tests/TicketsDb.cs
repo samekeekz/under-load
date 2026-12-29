@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 
 namespace UnderLoad;
 
@@ -41,10 +42,13 @@ public class TicketsDb(DbContextOptions options) : DbContext(options)
 public class Meter : DbCommandInterceptor
 {
     public List<string> Sql = [];
+    public List<NpgsqlParameter[]> Parameters = [];
     public int Rows;
-    public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r) { Sql.Add(c.CommandText); return r; }
-    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r, CancellationToken t = default) { Sql.Add(c.CommandText); return new(r); }
-    public override InterceptionResult<int> NonQueryExecuting(DbCommand c, CommandEventData e, InterceptionResult<int> r) { Sql.Add(c.CommandText); return r; }
-    public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<int> r, CancellationToken t = default) { Sql.Add(c.CommandText); return new(r); }
+    public Action<string>? Before; // тест вклинивается перед командой
+    void See(DbCommand c) { Before?.Invoke(c.CommandText); Sql.Add(c.CommandText); Parameters.Add([.. c.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone())]); }
+    public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r) { See(c); return r; }
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r, CancellationToken t = default) { See(c); return new(r); }
+    public override InterceptionResult<int> NonQueryExecuting(DbCommand c, CommandEventData e, InterceptionResult<int> r) { See(c); return r; }
+    public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<int> r, CancellationToken t = default) { See(c); return new(r); }
     public override InterceptionResult DataReaderDisposing(DbCommand c, DataReaderDisposingEventData e, InterceptionResult r) { Rows += e.ReadCount; return r; }
 }

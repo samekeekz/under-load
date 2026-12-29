@@ -35,6 +35,15 @@ public class CatalogTests : IAsyncLifetime
     public async Task DisposeAsync() => await db.DisposeAsync();
 
     async Task<T> One<T>(string sql) { await using var c = new NpgsqlConnection(Url); await c.OpenAsync(); await using var q = new NpgsqlCommand(sql, c); return (T)(await q.ExecuteScalarAsync())!; }
+    async Task Do(string sql) { await using var c = new NpgsqlConnection(Url); await c.OpenAsync(); await using var q = new NpgsqlCommand(sql, c); await q.ExecuteNonQueryAsync(); }
+    async Task<string> Plan(string sql, NpgsqlParameter[] parameters)
+    {
+        await using var c = new NpgsqlConnection(Url); await c.OpenAsync();
+        await using var q = new NpgsqlCommand("explain " + sql, c); foreach (var p in parameters) q.Parameters.Add(p.Clone());
+        var lines = new List<string>(); await using var reader = await q.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) lines.Add(reader.GetString(0));
+        return string.Join('\n', lines);
+    }
     void Cost(int queries, int rows, int tracked = 0)
     {
         Assert.True(meter.Sql.Count <= queries, $"запросов {meter.Sql.Count}, хватит {queries}");
@@ -84,10 +93,13 @@ public class CatalogTests : IAsyncLifetime
     [Fact(DisplayName = "Выручка за день идёт по индексу")]
     public async Task Revenue()
     {
+        // по одному оплаченному заказу ровно в полночь: первый входит в день, второй уже нет
+        await Do("insert into orders values (30001, 1, 1, 'paid', 111, '2026-03-15T00:00Z'), (30002, 1, 1, 'paid', 222, '2026-03-16T00:00Z')");
         var revenue = await catalog.RevenueAsync(new DateOnly(2026, 3, 15));
         Assert.Equal(await One<decimal>("select sum(total) from orders where status = 'paid' and created_at >= '2026-03-15T00:00Z' and created_at < '2026-03-16T00:00Z'"), revenue);
-        Assert.DoesNotContain(meter.Sql, s => s.Contains("date_trunc") || s.Contains("::date"));
         Cost(queries: 1, rows: 2);
+        var plan = await Plan(meter.Sql[^1], meter.Parameters[^1]);
+        Assert.True(plan.Contains("orders_created_at_idx"), "индекс по created_at не сработал, вот план:\n" + plan);
     }
 
     [Fact(DisplayName = "Второй не затирает чужое переименование")]
@@ -98,5 +110,20 @@ public class CatalogTests : IAsyncLifetime
         db.ChangeTracker.Clear();
         Assert.False(await catalog.RenameAsync(3, seen, "Второй"), "второй сохранил поверх первого");
         Assert.Equal("Первый", await One<string>("select title from concerts where id = 3"));
+
+        // Чужая правка успевает ровно между чтением и записью. Если решение держит замок, чужая подождёт и уступит.
+        var fresh = await db.Concerts.AsNoTracking().Where(c => c.Id == 4).Select(c => c.Version).SingleAsync();
+        bool? slipped = null;
+        meter.Before = sql =>
+        {
+            if (slipped is not null || !sql.Contains("UPDATE concerts", StringComparison.OrdinalIgnoreCase)) return;
+            slipped = false;
+            try { Do("set lock_timeout = '300ms'; update concerts set title = 'Чужой' where id = 4").GetAwaiter().GetResult(); slipped = true; }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.LockNotAvailable) { }
+        };
+        var saved = await catalog.RenameAsync(4, fresh, "Мой");
+        Assert.True(slipped is not null, "команда UPDATE concerts не выполнялась");
+        Assert.True(saved == !slipped, "между чтением и записью название поменяли, а мы сохранили поверх");
+        Assert.Equal(slipped == true ? "Чужой" : "Мой", await One<string>("select title from concerts where id = 4"));
     }
 }

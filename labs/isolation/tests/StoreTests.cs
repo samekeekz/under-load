@@ -59,6 +59,27 @@ public class StoreTests : IAsyncLifetime
         Assert.True(deadlocks == 0, $"взаимных блокировок: {deadlocks}");
     }
 
+    [Fact(DisplayName = "В базу пишут и другие программы: замок в памяти процесса не спасёт")]
+    public async Task OtherProcess()
+    {
+        await Run("update concerts set seats = 1 where id = 9");
+        Assert.False(await During("update concerts set seats = seats - 1 where id = 9", () => store.BuyAsync(9, 1)), "последнее место продано дважды");
+        Assert.Equal(0, await One<int>("select seats from concerts where id = 9"));
+        Assert.False(await During("update wallets set money = money - 900 where id = 9", () => store.TransferAsync(9, 10, 500)), "переведены деньги, которые уже потратили");
+        Assert.Equal(100m, await One<decimal>("select money from wallets where id = 9"));
+    }
+    // Чужая транзакция уже поменяла строку, но закоммитит только через 200 мс, когда наш вызов начался.
+    async Task<bool> During(string sql, Func<Task<bool>> act)
+    {
+        await using var other = await db.OpenConnectionAsync();
+        await using var transaction = await other.BeginTransactionAsync();
+        await using (var c = new NpgsqlCommand(sql, other)) await c.ExecuteNonQueryAsync();
+        var ours = act();
+        await Task.Delay(200);
+        await transaction.CommitAsync();
+        return await ours;
+    }
+
     [Fact(DisplayName = "Перевод без денег не проходит")]
     public async Task NoMoney()
     {
@@ -102,5 +123,11 @@ public class StoreTests : IAsyncLifetime
         Assert.Equal(first.Select(j => j.Id).Order(), again.Select(j => j.Id).Order());
         Assert.False(await store.DoneAsync("умер", first[0].Id), "опоздавший закрыл чужую работу");
         Assert.True(await store.DoneAsync("живой", first[0].Id));
+
+        var quick = await store.TakeAsync("живой", 3, TimeSpan.FromMilliseconds(200));
+        foreach (var job in quick) Assert.True(await store.DoneAsync("живой", job.Id));
+        await Task.Delay(400);
+        var later = await store.TakeAsync("живой", 1000, TimeSpan.FromMinutes(5));
+        Assert.True(!later.Select(j => j.Id).Intersect(quick.Select(j => j.Id)).Any(), "готовые письма взяты и отправлены ещё раз");
     }
 }

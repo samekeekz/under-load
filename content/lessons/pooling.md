@@ -78,7 +78,7 @@ await tx.CommitAsync();
 > Всё, что живёт дольше транзакции, теряет смысл: следующая команда уйдёт в другое соединение.
 :::
 
-В Npgsql для этого режима добавь `No Reset On Close=true`: он не будет слать лишнюю команду очистки. А `LISTEN/NOTIFY` держи на отдельном соединении мимо PgBouncer.
+В Npgsql для этого режима добавь `No Reset On Close=true`: он не будет слать лишнюю команду очистки. А слушателя `LISTEN` держи на отдельном соединении мимо PgBouncer; `NOTIFY` работает и через него.
 
 ::: order
 ? «Timeout: The connection pool has been exhausted». С чего начать?
@@ -128,7 +128,7 @@ insert into events values (1, '2026-01-15');
 ```
 = 3
 * Каждая секция хранит свой индекс. Кто проверит, что `id` не повторился в соседней?
-> `primary key constraint on partitioned table must include all partitioning columns`. Уникальность проверяется внутри одной секции, поэтому в ключ обязана входить колонка разбиения: `primary key (id, at)`. А уникальность одного `id` на всю таблицу база уже не гарантирует.
+> `… constraint on partitioned table must include all partitioning columns`. Уникальность проверяется внутри одной секции, поэтому в ключ обязана входить колонка разбиения: `primary key (id, at)`. А уникальность одного `id` на всю таблицу база уже не гарантирует.
 :::
 
 ::: q

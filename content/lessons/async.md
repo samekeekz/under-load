@@ -57,9 +57,9 @@ async Task<string> Ticket(int id)
     return $"Билет для {name}";
 }
 ```
-@ 1 | вызвал Ticket(7) | кусок 0 | создана, не готова
+@ 1 | вызвал Ticket(7) | кусок 0 | ещё нет
 Вызов начинается обычным образом. Машина состояний пока лежит в стеке, памяти в куче почти не нужно.
-@ 3 | дошёл до db.Find | кусок 0 | не готова
+@ 3 | дошёл до db.Find | кусок 0 | ещё нет
 Метод базы отправляет запрос в сеть и возвращает задачу, которая ещё не закончена.
 ? Что сделает поток 5?
 - Подождёт ответа базы
@@ -124,16 +124,37 @@ public class Screen(Func<Task<string>> hall, Func<Task<string>> prices, Func<Tas
 --- tests
 async Task<string> After(string text, int ms) { await Task.Delay(ms); return text; }
 var clock = Stopwatch.StartNew();
-var text = await new Screen(() => After("зал", 100), () => After("цены", 100), () => After("отзывы", 100)).Load();
+var text = await new Screen(() => After("зал", 200), () => After("цены", 200), () => After("отзывы", 200)).Load();
 T.Equal("Данные на месте", "зал, цены, отзывы", text);
-T.Check("Источники опрошены одновременно", clock.ElapsedMilliseconds < 220, $"ушло {clock.ElapsedMilliseconds} мс");
+T.Check("Источники опрошены одновременно", clock.ElapsedMilliseconds < 350, $"ушло {clock.ElapsedMilliseconds} мс");
 int finished = 0;
-async Task<string> Slow() { await Task.Delay(80); Interlocked.Increment(ref finished); return ""; }
+async Task<string> Slow(int ms) { await Task.Delay(ms); Interlocked.Increment(ref finished); return ""; }
 async Task<string> Bad() { await Task.Delay(10); throw new InvalidOperationException("цены недоступны"); }
 string? error = null;
-try { await new Screen(Slow, Bad, Slow).Load(); } catch (InvalidOperationException e) { error = e.Message; }
+try { await new Screen(() => Slow(40), Bad, () => Slow(200)).Load(); } catch (InvalidOperationException e) { error = e.Message; }
 T.Equal("Ошибка источника дошла до вызвавшего", "цены недоступны", error);
 T.Equal("Остальных дождались, а не бросили", 2, finished);
+--- bad
+public class Screen(Func<Task<string>> hall, Func<Task<string>> prices, Func<Task<string>> reviews)
+{
+    public async Task<string> Load()
+    {
+        var h = hall();
+        var p = prices();
+        var r = reviews();
+        return $"{await h}, {await p}, {await r}";
+    }
+}
+--- bad
+public class Screen(Func<Task<string>> hall, Func<Task<string>> prices, Func<Task<string>> reviews)
+{
+    public async Task<string> Load()
+    {
+        var h = await hall();
+        var rest = await Task.WhenAll(prices(), reviews());
+        return $"{h}, {rest[0]}, {rest[1]}";
+    }
+}
 --- hint
 Раздели два действия: сначала вызови все три метода и сохрани задачи, потом жди.
 --- hint
@@ -207,7 +228,7 @@ async void Notify() { await Task.Delay(10); throw new Exception("не ушло")
 :::
 
 # valuetask | ValueTask и цена await
-Каждый незаконченный `await` это объект в куче: около сотни байт. Для запроса в базу это ничто. Для метода, который миллион раз в секунду отвечает из памяти, уже заметно. Для таких есть `ValueTask`: если результат готов сразу, объекта не будет.
+Метод, который хоть раз остановился на `await`, занимает один объект в куче, около сотни байт, сколько бы `await` в нём ни было. Для запроса в базу это ничто. Но объект нужен и тогда, когда ответ готов сразу: сам `Task<int>` занимает 72 байта. Для метода, который миллион раз в секунду отвечает из памяти, это заметно. Для таких есть `ValueTask`: если результат уже готов, объекта не будет.
 
 Правило простое: у `ValueTask` результат берут **один раз**. Не жди его дважды, не храни в поле, не передавай в `WhenAll` без `AsTask()`. По умолчанию возвращай обычный `Task`.
 

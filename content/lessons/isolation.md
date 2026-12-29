@@ -73,6 +73,8 @@ min: 60
 Здесь `for update` на заказы бесполезен: блокировать надо то, чего ещё нет. Зато строка покупателя есть всегда.
 :::
 
+Этот приём работает на `read committed`: дождались замка, и подсчёт видит свежие заказы. На `repeatable read` он **не поможет**: снимок сделан до ожидания, и чужих заказов в нём нет. Я проверил, при пределе четыре продалось шесть.
+
 # choose | Чем чинить
 Уровень изоляции не единственное средство и часто не лучшее.
 
@@ -94,7 +96,7 @@ update stock set seats = 8 where concert_id = 1 returning seats;
 --- solution
 update stock set seats = seats - 2 where concert_id = 1 and seats >= 2 returning seats;
 --- check
-{"code":[["yes","seats\\s*=\\s*seats\\s*-\\s*2","Новое значение считает база, а не код"],["yes","seats\\s*(>=\\s*2|>\\s*1)|seats\\s*-\\s*2\\s*>=\\s*0","Остаток проверяется в той же команде"]],"try":[{"name":"На концерте 1 осталось 8 мест","sql":"select seats from stock where concert_id = 1","rows":"^8$"}]}
+{"code":[["yes","seats\\s*=\\s*(-\\s*2\\s*\\+\\s*)?(\\w+\\.)?seats","Новое значение считает база, а не код"],["yes","seats\\s*(>=\\s*2|>\\s*1)|seats\\s*-\\s*2\\s*>=\\s*0|(2\\s*<=|1\\s*<)\\s*(\\w+\\.)?seats","Остаток проверяется в той же команде"]],"try":[{"name":"На концерте 1 осталось 8 мест","sql":"select seats from stock where concert_id = 1","rows":"^8$"}]}
 --- bad
 update stock set seats = seats - 2 where concert_id = 1 returning seats;
 --- hint

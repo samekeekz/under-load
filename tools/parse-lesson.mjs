@@ -6,7 +6,7 @@
 //
 //   ::: predict | q           ? вопрос, «+ верный», «- неверный», «  > почему» под вариантом, «= ответ» (число можно с допуском: «= 120 ±10%»), «> объяснение»
 //   ::: run cs | run sql      код; части: --- output (точный вывод), --- match (регулярное выражение; у SQL по строке «узлы плана | страниц»), --- hang (должен зависнуть); у SQL ещё --- before (что выполнить заранее), --- rows (выражение для строк ответа), --- error (ждём ошибку базы)
-//   ::: task cs | task sql    условие; части: --- start, --- solution, --- tests (cs), --- rules (cs, «yes|no | регулярное выражение | что проверяем»), --- check (sql, JSON), --- bad (должно не пройти), --- hint
+//   ::: task cs | task sql    условие; части: --- start, --- solution, --- tests (cs), --- rules (cs, «yes|no | регулярное выражение | что проверяем»), --- check (sql, JSON), --- bad (должно не пройти, можно несколько), --- hint
 //   ::: order                 ? вопрос, «1. строка» в верном порядке, «> объяснение»
 //   ::: bug                   ? вопрос, код в ```, «= 7» или «= 7 8» — строки с ошибкой, «* подсказка» после промаха, «> объяснение»
 //   ::: explain               ? вопрос, «* что должно прозвучать», «> пример ответа»
@@ -46,18 +46,19 @@ export function parseQuestions(text, where) {
   return list;
 }
 
+const MANY = { hint: 'hints', bad: 'bads' }; // этих частей может быть несколько
 function splitParts(body, where) {
   const out = { main: '' };
   let name = 'main';
   for (const line of body.split('\n')) {
     const m = line.match(/^--- (\w+)$/);
-    if (!m) { if (name === 'hint') out.hints[out.hints.length - 1] += line + '\n'; else out[name] += line + '\n'; continue; }
+    if (!m) { if (MANY[name]) out[MANY[name]][out[MANY[name]].length - 1] += line + '\n'; else out[name] += line + '\n'; continue; }
     name = m[1];
-    if (name === 'hint') (out.hints ??= []).push('');
+    if (MANY[name]) (out[MANY[name]] ??= []).push('');
     else if (name in out) throw new Error(`${where}: часть ${name} повторяется`);
     else out[name] = '';
   }
-  for (const k of Object.keys(out)) out[k] = k === 'hints' ? out[k].map((h) => h.trim()) : out[k].replace(/\s+$/, '');
+  for (const k of Object.keys(out)) out[k] = Array.isArray(out[k]) ? out[k].map((h) => h.trim()) : out[k].replace(/\s+$/, '');
   return out;
 }
 const only = (o, keys, where) => { for (const k of Object.keys(o)) if (!['main', ...keys].includes(k)) throw new Error(`${where}: лишняя часть ${k}`); };
@@ -80,10 +81,10 @@ export function parseBlock(head, body, where) {
         return { kind, lang: arg, code: p.main, ...(p.output !== undefined && { output: p.output }), ...(p.match && { match: p.match }), ...('hang' in p && { hang: true }), ...(p.before && { before: p.before }), ...(p.rows && { rows: p.rows }), ...(p.error && { error: p.error }) };
       }
       const checks = arg === 'cs' ? 'tests' : 'check';
-      only(p, ['start', 'solution', checks, 'bad', 'hints', ...(arg === 'cs' ? ['rules'] : ['before'])], where); need(p, ['start', 'solution', checks], where);
+      only(p, ['start', 'solution', checks, 'bads', 'hints', ...(arg === 'cs' ? ['rules'] : ['before'])], where); need(p, ['start', 'solution', checks], where);
       if (!p.main.trim()) throw new Error(`${where}: нет условия`);
       const rules = p.rules?.split('\n').map((l) => { const [want, re, name, more] = l.split(' | '); if (!['yes', 'no'].includes(want) || !name || more) throw new Error(`${where}: правило: ${l}`); new RegExp(re); return { want: want === 'yes', re, name }; });
-      return { kind, lang: arg, text: p.main.trim(), start: p.start, solution: p.solution, [checks]: arg === 'sql' ? JSON.parse(p.check) : p.tests, ...(rules && { rules }), ...(p.before && { before: p.before }), ...(p.bad && { bad: p.bad }), hints: p.hints ?? [] };
+      return { kind, lang: arg, text: p.main.trim(), start: p.start, solution: p.solution, [checks]: arg === 'sql' ? JSON.parse(p.check) : p.tests, ...(rules && { rules }), ...(p.before && { before: p.before }), ...(p.bads && { bads: p.bads }), hints: p.hints ?? [] };
     }
     case 'order': {
       const ask = lines.find((l) => l.startsWith('? ')), items = lines.filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^\d+\. /, '')), why = lines.filter((l) => l.startsWith('> ')).map((l) => l.slice(2)).join(' ');
