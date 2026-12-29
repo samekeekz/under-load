@@ -6,17 +6,17 @@ import type { SimProps } from './Interleave';
 export const Dial = ({ label, value, min, max, step = 1, show, onChange }: { label: string; value: number; min: number; max: number; step?: number; show?: string; onChange: (n: number) => void }) => (
   <label className="slider">{label} <strong>{show ?? num(value)}</strong><input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} aria-valuetext={show ?? num(value)} /></label>
 );
-export const Tabs = <T extends string>({ label, list, value, onChange }: { label: string; list: [T, string][]; value: T; onChange: (v: T) => void }) => (
-  <div className="tabs" role="group" aria-label={label}>{list.map(([id, name]) => <button type="button" key={id} aria-pressed={id === value} onClick={() => onChange(id)}>{name}</button>)}</div>
+export const Tabs = <T extends string>({ label, list, value, onChange, bare }: { label: string; list: [T, string][]; value: T; onChange: (v: T) => void; bare?: boolean }) => (
+  <div className="choice">{!bare && <span aria-hidden="true">{label}</span>}<div className="tabs" role="group" aria-label={label}>{list.map(([id, name]) => <button type="button" key={id} aria-pressed={id === value} onClick={() => onChange(id)}>{name}</button>)}</div></div>
 );
 export const Facts = ({ list }: { list: [string, string, ('ok' | 'bad' | '')?][] }) => <dl className="facts" aria-live="polite">{list.map(([k, v, c]) => <div key={k} className={c ?? ''}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 // Простой график: линия по точкам, подписи только у нуля и потолка.
 export function Plot({ points, max, unit, label, xs }: { points: number[]; max: number; unit: string; label: string; xs: [string, string] }) {
-  const W = 600, H = 130, x = (i: number) => (i / (points.length - 1)) * W, y = (v: number) => H - (Math.min(v, max) / max) * (H - 14);
+  const W = 600, H = 130, x = (i: number) => (i / (points.length - 1)) * W, y = (v: number) => H - (Math.min(v, max) / max) * (H - 18);
   return (
     <svg className="plot" viewBox={`0 0 ${W} ${H + 22}`} role="img" aria-label={label}>
       <line x1={0} x2={W} y1={H} y2={H} className="grid" /><line x1={0} x2={W} y1={y(max)} y2={y(max)} className="grid" />
-      <text x={2} y={y(max) - 4}>{num(max)} {unit}</text><text x={0} y={H + 16}>{xs[0]}</text><text x={W} y={H + 16} textAnchor="end">{xs[1]}</text>
+      <text x={2} y={y(max) - 7}>{num(max)} {unit}</text><text x={0} y={H + 16}>{xs[0]}</text><text x={W} y={H + 16} textAnchor="end">{xs[1]}</text>
       <path className="line" d={points.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('')} />
     </svg>
   );

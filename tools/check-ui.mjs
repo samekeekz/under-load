@@ -88,6 +88,22 @@ const all = [
     p = await open('#/lesson/ratelimit/case'); await dial(p, 'Первая пачка', 55); await dial(p, 'Вторая пачка', 60); await dial(p, 'Запросов в пачке', 10); await goals(p, 1);
     p = await open('#/lesson/stampede/case'); await dial(p, 'Запросов ключа', 2000); await tab(p, 'один на процесс'); await goals(p, 2);
   }),
+  scenario('Симуляторы микросервисов: цели достижимы руками', async () => {
+    const goals = async (p, n) => { await p.waitForFunction((n) => document.querySelectorAll('.goals li').length === n && document.querySelectorAll('.goals li.ok').length === n, n, { timeout: 8000 }); };
+    const pick = (p, group, name) => p.getByRole('group', { name: group }).getByRole('button', { name, exact: true }).click();
+    let p = await open('#/lesson/boundaries/draw'); const put = (m, s) => p.getByRole('button', { name: `${m}: сервис ${s}` }).click();
+    await put('Каталог', 'Б'); await put('Места', 'В'); await put('Оплата', 'Г'); await p.locator('.verdict', { hasText: 'Распределённый монолит' }).waitFor(); for (const m of ['Каталог', 'Места', 'Оплата']) await put(m, 'А'); await put('Письма', 'Б'); await put('Отчёты', 'В'); await goals(p, 2);
+    p = await open('#/lesson/sync-async/case'); const box = (name) => p.locator('.links > div', { hasText: name }); await box('Письма').getByText('Уронить').click(); await box('Бонусы').getByText('Уронить').click(); for (const n of ['Письма', 'Бонусы']) await box(n).getByRole('button', { name: 'событие' }).click(); await goals(p, 2);
+    p = await open('#/lesson/resilience/case'); await pick(p, 'Защита', 'предохранитель'); await goals(p, 2);
+    p = await open('#/lesson/saga/case'); for (const n of ['просто три вызова', 'с записью шага', 'с записью и ключом']) { await pick(p, 'Как написан код', n); for (const b of await p.locator('.code-steps button').all()) await b.click(); } await goals(p, 3);
+    p = await open('#/lesson/kubernetes/case'); await pick(p, /livenessProbe/, 'сам жив'); await pick(p, /readinessProbe/, 'сам жив'); await goals(p, 2);
+  }),
+  scenario('Задание GraphQL: заготовка не проходит, решение засчитано, журнал обращений виден', async () => {
+    const p = await open('#/lesson/gqlexec/tree'); await p.getByRole('button', { name: 'Запустить' }).first().click(); await p.locator('.output', { hasText: 'обращений' }).first().waitFor({ timeout: 15000 });
+    const md = fs.readFileSync(path.resolve(import.meta.dirname, '../content/lessons/dataloader.md'), 'utf8'), at = md.indexOf('::: task gql'), step = md.slice(0, at).match(/^# \w+ \|/gm).at(-1).match(/\w+/)[0];
+    const q = await open(`#/lesson/dataloader/${step}`), task = q.locator('.task').first(); await task.getByRole('button', { name: 'Проверить' }).click(); await task.locator('.checks .no').first().waitFor({ timeout: 15000 });
+    await write(q, md.slice(at).split('--- solution\n')[1].split('\n---')[0], await q.locator('.cm-content').evaluateAll((all) => all.findIndex((x) => x.closest('.task')))); await task.getByRole('button', { name: 'Проверить' }).click(); await task.getByText('Решено.', { exact: true }).waitFor({ timeout: 15000 });
+  }),
   scenario('Термин открывается и закрывается', async () => { const p = await open('#/lesson/race/three'); await p.locator('.term').first().click(); await p.locator('.term-card:popover-open', { hasText: 'Двое прочитали' }).waitFor(); await p.keyboard.press('Escape'); must(!(await p.locator('.term-card:popover-open').count()), 'не закрылся'); }),
   scenario('Главная: перегрузка и починка', async () => {
     const p = await open(); await p.locator('.slider input').fill('4'); await p.getByText('Продажа встала').waitFor(); for (const b of await p.locator('.fixes input').all()) await b.check(); await p.getByText('Система держит до').waitFor();

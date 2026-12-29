@@ -48,4 +48,17 @@ const publish: Story = {
       { code: 'отправитель: взять неотправленные строки' }, { code: 'отправитель: послать событие в Kafka', run: add('sent', 1) }, { code: 'отправитель: пометить строку отправленной', run: add('marked', 1) }] },
   ],
 };
-export const STORIES: Record<string, Story> = { consume, publish };
+const seat = { code: 'места: занять место 12', run: (w: World) => { w.seat = 1; } }, bank = { code: 'оплата: списать 18 000', run: add('paid', 18000) }, final = { code: 'заказы: подтвердить заказ 41', run: (w: World) => { w.order = 1; } };
+const saga: Story = {
+  start: { seat: 0, paid: 0, order: 0, step: 0, key: 0 }, labels: { seat: 'место 12', paid: 'списано', order: 'заказ 41' }, show: { seat: (v) => (v ? 'занято' : 'свободно'), order: (v) => (v ? 'подтверждён' : 'ждёт') }, idle: 'Где остановились, помнила только упавшая программа. Доделывать и откатывать некому.',
+  verdict: (w) => (w.paid > 18000 ? [false, 'списали дважды', 'Деньги списаны два раза: после запуска шаг повторили, а банк не знал, что это повтор.'] : w.seat && w.paid && w.order ? [true, 'верно', 'Все трое согласны: место, деньги и заказ на месте.'] : !w.seat && !w.paid ? [true, 'верно', 'Ничего не началось, и никто ничего не потерял.'] : w.paid ? [false, 'деньги без билета', 'Деньги списаны, а заказ так и ждёт.'] : [false, 'место зависло', 'Место занято навсегда, а денег никто не взял.']),
+  variants: [
+    { id: 'calls', title: 'просто три вызова', resume: () => undefined, steps: [{ code: 'принять заказ 41' }, seat, bank, final, { code: 'ответить покупателю' }] },
+    { id: 'state', title: 'с записью шага', resume: (w) => (w.step ? [0, 2, 4, 6][w.step] : undefined), steps: [
+      { code: 'сага: записать «заказ 41, начато»', run: (w) => { w.step = 1; } }, { code: 'сага: читать, где остановились' }, seat, { code: 'сага: записать «место занято»', run: (w) => { w.step = 2; } }, bank, { code: 'сага: записать «оплачено»', run: (w) => { w.step = 3; } }, final, { code: 'сага: записать «готово»', run: (w) => { w.step = 0; } }] },
+    { id: 'key', title: 'с записью и ключом', resume: (w) => (w.step ? [0, 2, 4, 6][w.step] : undefined), steps: [
+      { code: 'сага: записать «заказ 41, начато»', run: (w) => { w.step = 1; } }, { code: 'сага: читать, где остановились' }, seat, { code: 'сага: записать «место занято»', run: (w) => { w.step = 2; } },
+      { code: 'оплата: списать 18 000, ключ order-41', note: (w) => (w.key ? 'банк уже видел этот ключ и вернул прошлый ответ' : undefined), run: (w) => { if (!w.key) { w.paid += 18000; w.key = 1; } } }, { code: 'сага: записать «оплачено»', run: (w) => { w.step = 3; } }, final, { code: 'сага: записать «готово»', run: (w) => { w.step = 0; } }] },
+  ],
+};
+export const STORIES: Record<string, Story> = { consume, publish, saga };

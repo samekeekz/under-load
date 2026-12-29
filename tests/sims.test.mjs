@@ -1,4 +1,7 @@
+import fs from 'node:fs';
 // Модели симуляторов: цель достижима, а выводы, которые на них опираются в уроках, верны.
+import { chain, health, split } from '../src/sims/micro.model.ts';
+import { retryStorm } from '../src/sims/storm.model.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ASKS, PARTS, send } from '../src/sims/pipeline.model.ts';
@@ -73,6 +76,7 @@ test('группа: обработчик сверх числа партиций 
 test('acks: один теряет подтверждённое, все не теряют никогда', () => {
   let c = fail(write(nodes(), 'one', 2), 0); assert.deepEqual([c.lost, c.lead], [[1], 1]); c = rise(c, 0); assert.deepEqual(c.nodes[0].log, []);
   c = write(fail(fail(nodes(), 1), 2), 'all', 2); assert.equal(c.refused, 1);
+  c = fail(fail(write(nodes(), 'all', 2), 1), 2); assert.deepEqual([c.acked, c.refused], [[], 1]); assert.match(c.say, /AfterAppend/);   // синхронных осталось меньше min
   let seed = 7; const dice = (n) => (seed = (seed * 48271) % 2147483647) % n;
   for (const min of [1, 2, 3]) for (let round = 0; round < 400; round++) { let x = nodes(); for (let i = 0; i < 30; i++) { const k = dice(5), n = dice(3); x = k < 2 ? write(x, 'all', min) : k === 2 ? replicate(x) : x.nodes[n].up ? fail(x, n) : rise(x, n); assert.equal(x.lost.length, 0); if (x.lead >= 0) { assert.ok(x.nodes[x.lead].up && x.isr.includes(x.lead)); for (const m of x.acked) assert.ok(x.nodes[x.lead].log.includes(m)); } } }
 });
@@ -86,3 +90,22 @@ test('повторы: каждое простое правило ломаетс�
   assert.deepEqual([retry('smart', 'poison').healthy, retry('smart', 'outage').healthy], [9, 10]);
 });
 test('перебалансировка: запись говорит то, что написано в уроке', () => { assert.deepEqual(['range', 'coop', 'consumer'].map((p) => pause(p).touched), [6, 2, 2]); assert.ok(pause('range').worst < 0.5 && pause('coop').worst > 3 && pause('consumer').worst > 3); });
+test('сага: просто вызовы ломаются в двух местах, запись шага без ключа списывает дважды, с ключом всё верно', () => {
+  const bad = (id) => { const v = FALLS.saga.variants.find((x) => x.id === id); return v.steps.map((_, i) => crash(FALLS.saga, v, i).short).filter((x) => x !== 'верно'); };
+  assert.deepEqual(bad('calls'), ['место зависло', 'деньги без билета']); assert.deepEqual(bad('state'), ['списали дважды']); assert.deepEqual(bad('key'), []);
+});
+test('шторм повторов: модель восстанавливается тогда же, когда программа на .NET', () => {
+  const { runs } = JSON.parse(fs.readFileSync(new URL('storm.json', import.meta.url), 'utf8')), back = (good) => { let b; for (let s = good.length - 1; s >= 15 && good[s] >= 680; s--) b = s; return b; };
+  for (const r of runs) {
+    if (r.extra === 'deadline') continue; const guard = r.breaker ? 'breaker' : r.extra ?? 'none', m = retryStorm(1, r.retries, r.pause === 'now' ? 'now' : 'jitter', guard), real = back(r.good);
+    assert.equal(m.back === undefined, real === undefined, JSON.stringify([r.retries, r.pause, guard])); if (real !== undefined) assert.ok(Math.abs(m.back - real) <= 5, `${guard}: модель ${m.back}, программа ${real}`);
+    const total = (x) => x.reduce((a, b) => a + b, 0); assert.ok(Math.abs(total(m.load) - total(r.load)) < total(r.load) * 0.05, `${guard}: приход ${total(m.load)} и ${total(r.load)}`);
+  }
+  for (const g of ['none', 'budget', 'breaker', 'bound']) for (let n = 0; n <= 5; n++) for (const t of [0.2, 0.5, 1, 2, 3]) for (const p of ['now', 'jitter']) { const x = retryStorm(t, n, p, g); assert.ok(x.good.slice(0, 10).every((v) => v === 800) && x.load.every((v) => v >= 0 && v < 5200), JSON.stringify([g, n, t, p])); if (g === 'none' && n === 0 && t <= 1) assert.ok(x.back !== undefined); }
+});
+test('границы, цепочка, проверки здоровья', () => {
+  const one = { catalog: 0, seats: 0, orders: 0, pay: 0, mail: 0, reports: 0 }, apart = { catalog: 0, seats: 1, orders: 2, pay: 3, mail: 4, reports: 5 };
+  assert.deepEqual([split(one).calls, split(one).oneTx, split(one).heavy], [0, true, true]); assert.deepEqual([split(apart).calls, split(apart).oneTx, split(apart).changes[0].n], [3, false, 3]); const good = split({ ...one, mail: 1, reports: 2 }); assert.ok(good.oneTx && !good.heavy && !good.mail && good.calls === 0);
+  const call = { event: false, down: false }, all = { seats: call, pay: call, mail: call, bonus: call }; assert.equal(chain(all).ms, 670); assert.equal(chain({ ...all, mail: { event: false, down: true } }).broke, 'mail'); const calm = chain({ ...all, mail: { event: true, down: true }, bonus: { event: true, down: true } }); assert.deepEqual([calm.ms, calm.broke, calm.fate.mail], [360, undefined, 'queued']);
+  assert.ok(health('db', 'none').restarts > 1 && health('db', 'self').cachedDown > 0); const h = health('self', 'self'); assert.deepEqual([h.restarts, h.cachedDown, h.stuck], [1, 0, false]); assert.ok(health('none', 'self').stuck && health('self', 'db').cachedDown > 0);
+});
