@@ -1,0 +1,33 @@
+import raw from './generated/index.json';
+import type { Rule } from './engines/rules';
+import type { SqlCheck } from './engines/plan';
+
+export interface Option { ok: boolean; text: string; why?: string }
+export interface Question { key: string; text: string; code?: string; options?: Option[]; answer?: string; why: string }
+export interface Source { type: string; lang: string; title: string; url: string; why: string }
+type B<K extends string, T> = { kind: K; id: string } & T;
+export type Block =
+  | { kind: 'text'; id?: undefined; html: string }
+  | B<'predict', { q: Question }> | B<'q', { q: Question }> | B<'quiz', { list: Question[] }>
+  | B<'run', { lang: 'cs' | 'sql'; code: string; hang?: boolean }>
+  | B<'task', { lang: 'cs' | 'sql'; text: string; start: string; solution: string; tests?: string; rules?: Rule[]; check?: SqlCheck; hints: string[] }>
+  | B<'order', { text: string; items: string[]; why: string }>
+  | B<'bug', { text: string; code: string[]; rows: number[]; why: string; hint?: string }>
+  | B<'explain', { text: string; points: string[]; sample: string }>
+  | B<'trace', { title: string; panes: string[]; code?: string[]; frames: { lines: number[]; values: string[]; say: string; q?: Question }[] }>
+  | B<'sim', { name: string; params: Record<string, any>; goal: string }>
+  | B<'note', { title: string; text: string }>
+  | B<'sources', { list: Source[] }>;
+export interface Step { id: string; title: string; blocks: Block[] }
+export interface Lesson { id: string; title: string; about: string; min: number; steps: Step[] }
+export interface Ready { min: number; about: string; steps: { id: string; title: string; need: string[]; quiz: boolean }[] }
+export interface Chapter { id: string; title: string; hook: string; ready?: Ready }
+export interface Track { id: string; title: string; about: string; chapters: Chapter[] }
+export interface Term { id: string; title: string; en: string; html: string }
+
+export const course = raw.course as unknown as Track[];
+export const terms = raw.terms as Record<string, Term>;
+export const chapters = course.flatMap((t) => t.chapters.map((c) => ({ ...c, track: t })));
+export const chapterById = new Map(chapters.map((c) => [c.id, c]));
+const files = import.meta.glob<{ default: Lesson }>('./generated/lessons/*.json');
+export const loadLesson = async (id: string): Promise<Lesson | undefined> => (await files[`./generated/lessons/${id}.json`]?.())?.default;

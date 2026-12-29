@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <DebugType>none</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=/runner</PathMap>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmEnableThreads>true</WasmEnableThreads>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <CompressionEnabled>false</CompressionEnabled>
+    <!-- Выкидываем сборки, до которых код ученика не дотянется; остальные оставляем целиком -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <EventSourceSupport>false</EventSourceSupport>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <TrimmerRootAssembly Include="System.Private.CoreLib;System.Runtime;System.Console;System.Linq;System.Linq.Expressions;System.Linq.AsyncEnumerable;System.Collections;System.Collections.Concurrent;System.Collections.Immutable;System.Collections.Specialized;System.ObjectModel;System.Threading;System.Threading.Channels;System.Threading.Tasks.Parallel;System.Text.Json;System.Text.RegularExpressions;System.Memory;System.Runtime.Numerics;System.Security.Cryptography;System.Diagnostics.DiagnosticSource" />
+  </ItemGroup>
+  <!-- Исправленная основная библиотека, почему она нужна: tools/fix-lock/Program.cs -->
+  <Target Name="FixLock" AfterTargets="ILLink" Condition="'$(FixLockTool)' != ''">
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(FixLockTool)&quot; &quot;$(MSBuildProjectDirectory)/$(IntermediateLinkDir)System.Private.CoreLib.dll&quot;" StandardOutputImportance="high" />
+  </Target>
+</Project>

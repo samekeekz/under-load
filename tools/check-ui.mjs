@@ -1,0 +1,87 @@
+// Сценарии сайта на собранном dist/, без заголовков и из подпапки, как на GitHub Pages. Номера A… из CONTRACT-K1.md.
+import fs from 'node:fs';
+import path from 'node:path';
+import { finish, must, open, ready, saved, scenario, site, write } from './ui-kit.mjs';
+
+const all = [
+  scenario('A2 бесконечный цикл снимается, вывод до него виден, следующий запуск работает', async () => {
+    const p = await open('#/lesson/race/lost');
+    await write(p, 'Console.WriteLine("до цикла");\nwhile (true) { }'); await p.getByRole('button', { name: 'Запустить' }).click();
+    await p.getByText('Программа не закончилась за 10 секунд').waitFor({ timeout: 30000 }); must((await p.locator('.console').innerText()).includes('до цикла'), 'нет вывода до цикла');
+    await write(p, 'Console.WriteLine(6 * 7);'); await p.getByRole('button', { name: 'Запустить' }).click(); await p.locator('.console', { hasText: '42' }).waitFor({ timeout: 20000 });
+  }),
+  scenario('A2 взаимная блокировка снимается', async () => {
+    const p = await open('#/lesson/race/lost');
+    await write(p, 'var a = new object(); var b = new object(); using var both = new Barrier(2);\nvoid Go(object x, object y) { lock (x) { both.SignalAndWait(); lock (y) { } } }\nvar t1 = new Thread(() => Go(a, b)); var t2 = new Thread(() => Go(b, a));\nt1.Start(); t2.Start(); Console.WriteLine("ждём"); t1.Join(); t2.Join(); Console.WriteLine("дождались");');
+    await p.getByRole('button', { name: 'Запустить' }).click(); await p.getByText('Программа не закончилась за 10 секунд').waitFor({ timeout: 30000 });
+    const out = await p.locator('.console').innerText(); must(out.includes('ждём') && !out.includes('дождались'), out);
+  }),
+  scenario('A3 ошибка компиляции показана на своей строке', async () => {
+    const p = await open('#/lesson/race/lost');
+    await write(p, 'int a = 1;\nint b = "два";\nConsole.WriteLine(a + b);'); await p.getByRole('button', { name: 'Запустить' }).click();
+    await p.locator('.errors', { hasText: 'Строка 2' }).waitFor({ timeout: 20000 }); must(await p.locator('.cm-lintRange-error').count() === 1, 'ошибка не подчёркнута');
+  }),
+  scenario('Задание C#: заготовка не проходит, решение засчитано и сохранено', async () => {
+    const p = await open('#/lesson/race/fix'); await p.getByRole('button', { name: 'Проверить' }).click(); await p.locator('.checks .no').first().waitFor({ timeout: 25000 });
+    await p.getByRole('button', { name: 'Подсказка' }).click(); await p.getByRole('button', { name: 'Ещё подсказка' }).click(); await p.getByRole('button', { name: 'Показать решение' }).click();
+    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../content/lessons/race.md'), 'utf8').split('--- solution\n')[1].split('--- tests')[0];
+    await write(p, src); await p.getByRole('button', { name: 'Проверить' }).click(); await p.getByText('Решено.', { exact: true }).waitFor({ timeout: 25000 });
+    await p.waitForTimeout(500); must((await saved(p)).done['race/fix/task1'], 'не сохранено');
+    await p.reload(); await p.locator('.badge', { hasText: 'решено' }).waitFor(); must((await p.locator('.cm-content').first().innerText()).includes('lock (gate)'), 'черновик потерян');
+  }),
+  scenario('Задание SQL: ошибка на месте, решение засчитано', async () => {
+    const p = await open('#/lesson/indexes/create'); await p.getByRole('button', { name: 'Проверить' }).click(); await p.locator('.output .bad-text').waitFor({ timeout: 30000 });
+    await write(p, 'create index orders_user on orders (user_id);'); await p.getByRole('button', { name: 'Проверить' }).click(); await p.getByText('Решено.', { exact: true }).waitFor({ timeout: 30000 });
+    await p.getByRole('button', { name: 'Вернуть запрос и базу' }).click(); must((await p.locator('.cm-content').innerText()).includes('orders ()'), 'заготовка не вернулась');
+  }),
+  scenario('Симулятор: ручной порядок засчитан, показ готового порядка нет', async () => {
+    const p = await open('#/lesson/race/three'), step = (n) => p.locator('.thread .step').nth(n);
+    await p.getByRole('button', { name: 'Перебрать все порядки' }).click(); await p.locator('.outcomes button', { hasText: 'sold = 1' }).click(); await p.locator('.verdict', { hasText: 'sold = 1' }).waitFor({ timeout: 8000 });
+    must(!(await p.locator('.goal .badge').count()), 'засчитан чужой показ'); await p.getByRole('button', { name: 'Сначала' }).click();
+    for (const n of [0, 1, 0, 0, 1, 1]) await step(n).click(); await p.locator('.goal .badge').waitFor();
+  }),
+  scenario('Дерево, порядок шагов, поиск ошибки, объяснение', async () => {
+    const p = await open('#/lesson/indexes/tree');
+    for (let level = 0; level < 3; level++) { const page = p.locator('.tree .page').nth(level); for (let i = 3; i >= 0; i--) { await page.locator('button').nth(i).click(); if (await page.locator('.on').count()) break; } }
+    await p.locator('.goal .badge').waitFor();
+    await p.goto(site.url + '#/lesson/race/seat'); await p.locator('.lines button').nth(7).click(); await p.getByText('Не строка 8').waitFor(); await p.locator('.lines button').nth(4).click(); await p.getByText('Она.', { exact: true }).waitFor();
+    await p.goto(site.url + '#/lesson/race/say'); must(await p.getByRole('button', { name: 'Сверить' }).isDisabled(), 'сверка открыта без текста');
+    await p.getByLabel('Твоё объяснение').fill('Это три действия: прочитать, прибавить, записать. Между ними успевает другой поток.'); await p.getByRole('button', { name: 'Сверить' }).click(); await p.getByText('Отметь, что прозвучало').waitFor();
+    for (const t of ['Поток А проверяет', 'Поток Б проверяет', 'Поток А списывает', 'Поток Б списывает']) await p.locator('.pick', { hasText: t }).click();
+    await p.getByRole('button', { name: 'Проверить' }).click(); await p.locator('.answer', { hasText: 'Верно.' }).waitFor();
+  }),
+  scenario('A8 квиз, запись в повторение, ответ в повторении двигает срок', async () => {
+    const p = await open('#/lesson/race/quiz'), lesson = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../src/generated/lessons/race.json'), 'utf8')), list = lesson.steps.find((s) => s.id === 'quiz').blocks.find((b) => b.kind === 'quiz').list;
+    const strip = (h) => h.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    for (const [i, q] of list.entries()) for (const o of q.options.filter((x) => (i === 1 ? !x.ok : x.ok))) await p.locator('.quiz > ol > li').nth(i).locator('.option').filter({ has: p.locator(`xpath=.//span/span[1][normalize-space(.)=${JSON.stringify(strip(o.text)).replace(/\\"/g, "'")}]`) }).click();
+    await p.getByRole('button', { name: 'Проверить квиз' }).click(); await p.getByText(`${list.length - 1} из ${list.length}`).waitFor(); await p.waitForTimeout(500);
+    const s = await saved(p); must(Object.keys(s.review).length === list.length && Object.values(s.review).every((r) => r.box === 0), 'вопросы не ушли в повторение'); must(s.quiz.race === Math.round(((list.length - 1) / list.length) * 100), 'процент квиза');
+    const key = `race/quiz/${list[0].key}`, q = await open('#/review', { state: { ...s, review: { [key]: { due: '2026-01-01', box: 1 } } } });
+    for (const o of list[0].options.filter((x) => x.ok)) await q.locator('.option').filter({ hasText: strip(o.text) }).first().click();
+    await q.getByRole('button', { name: 'Проверить' }).click(); await q.getByRole('button', { name: 'Закончить' }).click(); await q.getByText('На сегодня всё').waitFor(); await q.waitForTimeout(500); must((await saved(q)).review[key].box === 2, 'срок не сдвинулся');
+  }),
+  scenario('A9 прогресс: выгрузка, загрузка, чужой файл', async () => {
+    const state = { theme: 'auto', done: { 'race/lost/predict1': 1 }, quiz: { race: 100 }, lessons: { race: 1 }, drafts: {}, review: {} }, p = await open('#/progress', { state });
+    const [file] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Сохранить в файл' }).click()]), data = await file.path();
+    const q = await open('#/progress', { state: { ...state, quiz: {}, lessons: { indexes: 1, race: 1 } } }); await q.locator('input[type=file]').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}') }); await q.getByText('Это не файл прогресса').waitFor();
+    must((await q.locator('.lead').innerText()).includes('Решено глав: 2'), 'чужой файл изменил прогресс');
+    await q.locator('input[type=file]').setInputFiles({ name: 'p.json', mimeType: 'application/json', buffer: fs.readFileSync(data) }); await q.getByText('Прогресс загружен').waitFor(); must((await q.locator('.lead').innerText()).includes('Решено глав: 1'), 'прогресс не тот'); await q.reload(); await q.getByText('Решено глав: 1').waitFor();
+  }),
+  scenario('A12 клавиатура: поиск, стрелки, запуск, выход из редактора', async () => {
+    const p = await open('#/lesson/race/lost'); await p.keyboard.press('ArrowRight'); await p.getByRole('heading', { level: 1, name: 'Одна строка, три действия' }).waitFor(); await p.keyboard.press('ArrowLeft'); await p.getByRole('heading', { level: 1, name: 'Куда делся миллион билетов' }).waitFor();
+    await p.keyboard.press('/'); await p.keyboard.type('b-дерево'); await p.keyboard.press('Enter'); await p.getByRole('heading', { level: 1, name: 'Термины' }).waitFor();
+    await p.goto(site.url + '#/lesson/race/lost'); await p.locator('.cm-content').click(); await p.keyboard.press('ControlOrMeta+Enter'); await p.locator('.console', { hasText: 'Продано' }).waitFor({ timeout: 20000 });
+    await p.locator('.cm-content').click(); await p.keyboard.press('Escape'); await p.keyboard.press('Tab'); must(await p.evaluate(() => document.activeElement.textContent) === 'Запустить', 'Tab не вышел из редактора: ' + await p.evaluate(() => document.activeElement.className));
+  }),
+  scenario('Термин открывается и закрывается', async () => { const p = await open('#/lesson/race/three'); await p.locator('.term').first().click(); await p.locator('.term-card:popover-open', { hasText: 'Двое прочитали' }).waitFor(); await p.keyboard.press('Escape'); must(!(await p.locator('.term-card:popover-open').count()), 'не закрылся'); }),
+  scenario('Главная: перегрузка и починка', async () => {
+    const p = await open(); await p.locator('.slider input').fill('4'); await p.getByText('Продажа встала').waitFor(); for (const b of await p.locator('.fixes input').all()) await b.check(); await p.getByText('Система держит до').waitFor();
+  }),
+  scenario('Неизвестный адрес и будущая глава', async () => { const p = await open('#/lesson/nope'); await p.getByText('Такой главы нет').waitFor(); await p.goto(site.url + '#/lesson/outbox'); await p.getByText('Глава ещё пишется').waitFor(); await p.goto(site.url + '#/%E0%A4%A'); await p.locator('.hero').waitFor(); must(!p.errors.length, p.errors.join('; ')); }),
+  ...[[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']].map(([w, scheme]) => scenario(`A10 все страницы, ширина ${w}, ${scheme}: нет ошибок и прокрутки вбок`, async () => {
+    const p = await open('#/', { w, scheme }), list = ['#/', '#/review', '#/terms', '#/progress', ...ready.flatMap((c) => c.ready.steps.map((s) => `#/lesson/${c.id}/${s.id}`))], wide = [];
+    for (const h of list) { await p.evaluate((x) => { location.hash = x; }, h); await p.waitForTimeout(120); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wide.push(h); }
+    must(!wide.length, 'шире экрана: ' + wide.join(', ')); must(!p.errors.length, p.errors.join('; '));
+  })),
+];
+await finish(all);
