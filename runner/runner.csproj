@@ -24,7 +24,7 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
   </ItemGroup>
   <ItemGroup>
-    <TrimmerRootAssembly Include="System.Private.CoreLib;System.Runtime;System.Console;System.Linq;System.Linq.Expressions;System.Linq.AsyncEnumerable;System.Collections;System.Collections.Concurrent;System.Collections.Immutable;System.Collections.Specialized;System.ObjectModel;System.Threading;System.Threading.Channels;System.Threading.Tasks.Parallel;System.Text.Json;System.Text.RegularExpressions;System.Memory;System.Runtime.Numerics;System.Security.Cryptography;System.Diagnostics.DiagnosticSource;Microsoft.Extensions.DependencyInjection;Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <TrimmerRootAssembly Include="System.Private.CoreLib;System.Runtime;System.Console;System.Linq;System.Linq.Expressions;System.Linq.AsyncEnumerable;System.Collections;System.Collections.Concurrent;System.Collections.Immutable;System.Collections.Specialized;System.ObjectModel;System.Threading;System.Threading.Channels;System.Threading.Tasks.Parallel;System.Text.Json;System.Text.RegularExpressions;System.Memory;System.Runtime.Numerics;System.Security.Cryptography;System.Diagnostics.DiagnosticSource;System.Net.Http;System.Net.Primitives;System.Private.Uri;Microsoft.Extensions.DependencyInjection;Microsoft.Extensions.DependencyInjection.Abstractions" />
   </ItemGroup>
   <!-- Исправленная основная библиотека, почему она нужна: tools/fix-lock/Program.cs -->
   <Target Name="FixLock" AfterTargets="ILLink" Condition="'$(FixLockTool)' != ''">

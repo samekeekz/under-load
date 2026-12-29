@@ -10,6 +10,12 @@ import { change, dead, fresh as table, vacuum } from '../src/sims/versions.model
 import { connections } from '../src/sims/connections.model.ts';
 import { storm } from '../src/sims/stampede.model.ts';
 import { decide, densest, traffic } from '../src/sims/ratelimit.model.ts';
+import { partition, route } from '../src/sims/partitions.model.ts';
+import { group } from '../src/sims/lag.model.ts';
+import { fail, fresh as nodes, replicate, rise, send as write } from '../src/sims/acks.model.ts';
+import { STORIES as FALLS, crash } from '../src/sims/crash.model.ts';
+import { run as retry } from '../src/sims/retry.model.ts';
+import { pause } from '../src/sims/rebalance.model.ts';
 import { slot } from '../src/sims/slots.model.ts';
 
 const orders = (list) => (list.length < 2 ? [list] : list.flatMap((x, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((r) => [x, ...r])));
@@ -55,3 +61,28 @@ test('ограничители: окно пропускает вдвое на г
 test('слоты кластера как у настоящего CLUSTER KEYSLOT', () => {
   for (const [k, s] of [['user:1', 10778], ['order:{42}:items', 8000], ['{42}', 8000], ['42', 8000], ['a{}b', 13694], ['{a}{b}', 15495], ['x{y', 2740], ['привет', 7365]]) assert.equal(slot(k), s, k);
 });
+test('партиции: номера те же, что дала настоящая Kafka 4.3 клиентам .NET и Java', () => {
+  const real = { net3: '10221021', net4: '31302023', java3: '10022012', java4: '23322111' };
+  for (const [k, v] of Object.entries(real)) assert.equal([1, 2, 3, 4, 5, 6, 7, 8].map((i) => partition(`order-${i}`, +k.at(-1), k.slice(0, -1))).join(''), v, k);
+  const hurt = (...a) => route(...a).events.some((e) => e.broken); for (let n = 1; n <= 5; n++) for (const h of ['net', 'java']) assert.ok(!hurt('order', n, h, false) && !hurt('concert', n, h, false));
+  assert.ok(hurt('none', 3, 'net', false) && hurt('order', 3, 'net', true)); assert.ok(new Set(route('order', 4, 'net', false).events.map((e) => e.part)).size >= 3);
+});
+test('группа: обработчик сверх числа партиций не помогает', () => {
+  assert.ok(group(6, 3, 200, 20).grows); assert.equal(group(6, 6, 200, 20).drain, group(6, 9, 200, 20).drain); assert.equal(group(6, 9, 200, 20).idle, 3); assert.ok(group(12, 12, 200, 20).drain < 600);
+});
+test('acks: один теряет подтверждённое, все не теряют никогда', () => {
+  let c = fail(write(nodes(), 'one', 2), 0); assert.deepEqual([c.lost, c.lead], [[1], 1]); c = rise(c, 0); assert.deepEqual(c.nodes[0].log, []);
+  c = write(fail(fail(nodes(), 1), 2), 'all', 2); assert.equal(c.refused, 1);
+  let seed = 7; const dice = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (const min of [1, 2, 3]) for (let round = 0; round < 400; round++) { let x = nodes(); for (let i = 0; i < 30; i++) { const k = dice(5), n = dice(3); x = k < 2 ? write(x, 'all', min) : k === 2 ? replicate(x) : x.nodes[n].up ? fail(x, n) : rise(x, n); assert.equal(x.lost.length, 0); if (x.lead >= 0) { assert.ok(x.nodes[x.lead].up && x.isr.includes(x.lead)); for (const m of x.acked) assert.ok(x.nodes[x.lead].log.includes(m)); } } }
+});
+test('где упасть: у плохих вариантов есть плохое место, у хороших нет', () => {
+  const bad = (s, id) => { const v = FALLS[s].variants.find((x) => x.id === id); return v.steps.map((_, i) => crash(FALLS[s], v, i)).filter((r) => !r.ok).length; };
+  assert.deepEqual(['commit-first', 'work-first', 'inbox'].map((x) => bad('consume', x)), [1, 1, 0]); assert.deepEqual(['save-first', 'send-first', 'outbox'].map((x) => bad('publish', x)), [1, 1, 0]);
+  for (const s of Object.values(FALLS)) for (const v of s.variants) assert.equal(crash(s, v, v.steps.length).short, 'верно');
+});
+test('повторы: каждое простое правило ломается на одной из бед', () => {
+  assert.equal(retry('forever', 'poison').healthy, 2); assert.equal(retry('forever', 'outage').healthy, 10); assert.equal(retry('dlq', 'poison').healthy, 9); assert.ok(retry('dlq', 'outage').fates.filter((f) => f.state === 'dlq').length === 5);
+  assert.deepEqual([retry('smart', 'poison').healthy, retry('smart', 'outage').healthy], [9, 10]);
+});
+test('перебалансировка: запись говорит то, что написано в уроке', () => { assert.deepEqual(['range', 'coop', 'consumer'].map((p) => pause(p).touched), [6, 2, 2]); assert.ok(pause('range').worst < 0.5 && pause('coop').worst > 3 && pause('consumer').worst > 3); });

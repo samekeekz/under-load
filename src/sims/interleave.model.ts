@@ -116,6 +116,19 @@ const lease = (kind: 'bare' | 'write' | 'read'): Program => {
     result: (w) => `осталось ${w.mem.left} из 10${w.mem.denied ? ', одному отказано' : ''}`, good: ['осталось 8 из 10', ...(kind === 'bare' ? [] : ['осталось 9 из 10, одному отказано'])],
   };
 };
+// Отправитель outbox помнит последний номер или смотрит на флаг. Номера выдаются раньше commit, поэтому строка 1 может появиться позже строки 2.
+const outbox = (how: 'last' | 'flag'): Program => {
+  const ready = (w: World, n: number) => w.mem['r' + n] === 2 && (how === 'flag' || n > w.mem.last);
+  const pass = (last: boolean): Op => ({ code: how === 'last' ? 'взять строки с номером больше последнего, отправить' : 'взять строки с sent = false, отправить', ...(last && { wait: 'ждёт новых строк', can: (w: World) => w.at[0] === 4 }), run: (w) => { for (const n of [1, 2]) if (ready(w, n)) { w.mem['r' + n] = 3; w.mem.sent = w.mem.sent * 10 + n; } for (const n of [1, 2]) if (w.mem['r' + n] === 3) w.mem.last = Math.max(w.mem.last, n); } });
+  const row = (n: number, v: number) => (w: World) => { w.mem['r' + n] = v; };
+  return {
+    title: how === 'last' ? 'помним последний номер' : 'помечаем строки', names: ['Две продажи', 'Отправитель'], place: 'База и Kafka', wrong: 'Строка 1 лежит в базе, но отправитель уже ушёл дальше и не вернётся.',
+    mem: { r1: 0, r2: 0, last: 0, sent: 0 }, labels: { r1: 'строка 1', r2: 'строка 2', ...(how === 'last' && { last: 'последний номер' }), sent: 'в Kafka ушли' }, show: { r1: (v) => ['нет', 'не видна', 'видна', 'отправлена'][v], r2: (v) => ['нет', 'не видна', 'видна', 'отправлена'][v], sent: (v) => (v ? [...String(v)].join(', ') : 'ничего') },
+    threads: [[{ code: 'заказ 41: insert, номер 1', run: row(1, 1) }, { code: 'заказ 42: insert, номер 2', run: row(2, 1) }, { code: 'заказ 42: commit', run: row(2, 2) }, { code: 'заказ 41: commit', run: row(1, 2) }], [pass(false), pass(false), pass(true)]],
+    result: (w) => (w.mem.r1 === 3 && w.mem.r2 === 3 ? 'отправлены обе строки' : 'строка 1 не уйдёт никогда'), good: ['отправлены обе строки'],
+  };
+};
 export const PROGRAMS: Record<string, Program> = {
+  'outbox-last': outbox('last'), 'outbox-flag': outbox('flag'),
   'cache-before': cached('before'), 'cache-after': cached('after'), 'cache-version': cached('version'), lease: lease('bare'), 'lease-write': lease('write'), 'lease-read': lease('read'),
   counter, seat, 'seat-lock': seatLock, store: store(false), 'store-fence': store(true), swap: swap(false), 'swap-sorted': swap(true), cas };

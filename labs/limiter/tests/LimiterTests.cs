@@ -1,0 +1,127 @@
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using StackExchange.Redis;
+using UnderLoad;
+
+public class LimiterTests : IAsyncLifetime
+{
+    static readonly string Url = Environment.GetEnvironmentVariable("LAB_REDIS") ?? "127.0.0.1:16379";
+    const int Limit = 5;
+    static readonly TimeSpan Window = TimeSpan.FromSeconds(2);
+    readonly List<ConnectionMultiplexer> links = [];
+    readonly List<Limiter> servers = [];
+    readonly List<WebApplication> apps = [];
+    IDatabase redis = null!;
+
+    public async Task InitializeAsync()
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            links.Add(await ConnectionMultiplexer.ConnectAsync(Url + ",allowAdmin=true"));
+            servers.Add(new Limiter(links[i], Limit, Window));
+        }
+        redis = links[0].GetDatabase();
+        await links[0].GetServers()[0].FlushDatabaseAsync();
+    }
+    public async Task DisposeAsync()
+    {
+        foreach (var a in apps) await a.DisposeAsync();
+        foreach (var l in links) await l.DisposeAsync();
+    }
+    async Task<Decision[]> Burst(int count, string who) { var all = new List<Decision>(); for (int i = 0; i < count; i++) all.Add(await servers[i % 4].TryAsync(who)); return [.. all]; }
+    async Task<HttpClient> Site(Limiter limiter)
+    {
+        var app = Api.Build(limiter); app.Urls.Add("http://127.0.0.1:0"); await app.StartAsync(); apps.Add(app);
+        return new HttpClient { BaseAddress = new(app.Urls.First()) };
+    }
+    static HttpRequestMessage Buy(string? user) { var r = new HttpRequestMessage(HttpMethod.Post, "/buy"); if (user is not null) r.Headers.Add("X-User", user); return r; }
+
+    [Fact(DisplayName = "1. Пять проходят, шестой нет, остаток убывает")]
+    public async Task Counts()
+    {
+        var all = await Burst(6, "alia");
+        Assert.Equal([true, true, true, true, true, false], all.Select(d => d.Allowed));
+        Assert.Equal([4, 3, 2, 1, 0, 0], all.Select(d => d.Left));
+    }
+
+    [Fact(DisplayName = "2. Четыре сервера, 200 запросов разом: прошло ровно пять")]
+    public async Task Together()
+    {
+        for (int round = 0; round < 5; round++)
+        {
+            var who = "bot-" + round;
+            var all = await Task.WhenAll(Enumerable.Range(0, 200).Select(i => Task.Run(() => servers[i % 4].TryAsync(who))));
+            Assert.Equal(Limit, all.Count(d => d.Allowed));
+        }
+    }
+
+    [Fact(DisplayName = "3. Где бы ни началась пачка, за любые две секунды проходит не больше пяти")]
+    public async Task NoEdge()
+    {
+        var passed = new List<DateTime>(); var until = DateTime.UtcNow + 3 * Window;
+        while (DateTime.UtcNow < until) { if ((await servers[passed.Count % 4].TryAsync("edge")).Allowed) passed.Add(DateTime.UtcNow); await Task.Delay(Random.Shared.Next(1, 15)); if (passed.Count % 5 == 4) await Task.Delay(Random.Shared.Next(0, 900)); }
+        foreach (var from in passed)
+        {
+            var inside = passed.Count(t => t >= from && t < from + Window - TimeSpan.FromMilliseconds(60));
+            Assert.True(inside <= Limit, $"за одно окно прошло {inside}");
+        }
+        Assert.True(passed.Count >= 10, $"за шесть секунд прошло всего {passed.Count}: ограничитель слишком строгий");
+    }
+
+    [Fact(DisplayName = "4. RetryAfter честный: подождал столько и прошёл, лишние попытки срок не отодвигают")]
+    public async Task Honest()
+    {
+        await Burst(Limit, "alia");
+        await Task.Delay(500);
+        var no = await servers[0].TryAsync("alia");
+        Assert.False(no.Allowed);
+        Assert.InRange(no.RetryAfter.TotalSeconds, 0.8, 1.6);
+        for (int i = 0; i < 20; i++) await servers[i % 4].TryAsync("alia");
+        await Task.Delay(no.RetryAfter + TimeSpan.FromMilliseconds(30));
+        Assert.True((await servers[1].TryAsync("alia")).Allowed, "подождал, сколько просили, и снова отказ");
+    }
+
+    [Fact(DisplayName = "5. Люди не мешают друг другу, а ушедшие не занимают память")]
+    public async Task Clean()
+    {
+        await Burst(Limit + 3, "alia");
+        Assert.True((await servers[0].TryAsync("berik")).Allowed);
+        var keys = links[0].GetServers()[0].Keys(pattern: "*").ToList();
+        Assert.NotEmpty(keys);
+        foreach (var key in keys) Assert.True(await redis.KeyTimeToLiveAsync(key) is { } ttl && ttl <= Window * 2, $"ключ {key} будет жить вечно");
+        await Task.Delay(Window * 2 + TimeSpan.FromMilliseconds(200));
+        Assert.Empty(links[0].GetServers()[0].Keys(pattern: "*"));
+    }
+
+    [Fact(DisplayName = "6. HTTP: 429, Retry-After целым числом, стандартное тело ошибки")]
+    public async Task Http()
+    {
+        using var site = await Site(servers[0]);
+        for (int i = 0; i < Limit; i++) Assert.Equal(HttpStatusCode.OK, (await site.SendAsync(Buy("alia"))).StatusCode);
+        var no = await site.SendAsync(Buy("alia"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, no.StatusCode);
+        Assert.Equal("application/problem+json", no.Content.Headers.ContentType?.MediaType);
+        Assert.InRange(no.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0, 1, 2);
+        Assert.Equal(HttpStatusCode.OK, (await site.SendAsync(Buy("berik"))).StatusCode);
+    }
+
+    [Fact(DisplayName = "7. Гость без имени считается по адресу")]
+    public async Task Guest()
+    {
+        using var site = await Site(servers[0]);
+        var codes = new List<HttpStatusCode>(); for (int i = 0; i < Limit + 1; i++) codes.Add((await site.SendAsync(Buy(null))).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, codes[^1]);
+        Assert.All(codes.Take(Limit), c => Assert.Equal(HttpStatusCode.OK, c));
+    }
+
+    [Fact(DisplayName = "8. Redis упал: люди проходят, но сервер считает сам, и ответ не ждёт секундами")]
+    public async Task RedisDown()
+    {
+        using var dead = await ConnectionMultiplexer.ConnectAsync("127.0.0.1:16399,abortConnect=false,connectTimeout=300,syncTimeout=300,asyncTimeout=300");
+        var alone = new Limiter(dead, Limit, Window);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var all = await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => Task.Run(() => alone.TryAsync("alia"))));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1.5), $"ждали {watch.Elapsed.TotalSeconds:f1} с");
+        Assert.InRange(all.Count(d => d.Allowed), 1, Limit);
+    }
+}

@@ -2,6 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { finish, must, open, ready, saved, scenario, site, write } from './ui-kit.mjs';
+import course from '../content/course.mjs';
+
+const soon = course.flatMap((t) => t.chapters).find((c) => !fs.existsSync(path.resolve(import.meta.dirname, `../content/lessons/${c.id}.md`)))?.id; // первая ненаписанная глава, если такие ещё есть
 
 const all = [
   scenario('A2 бесконечный цикл снимается, вывод до него виден, следующий запуск работает', async () => {
@@ -73,11 +76,23 @@ const all = [
     await p.goto(site.url + '#/lesson/race/lost'); await p.locator('.cm-content').click(); await p.keyboard.press('ControlOrMeta+Enter'); await p.locator('.console', { hasText: 'Продано' }).waitFor({ timeout: 20000 });
     await p.locator('.cm-content').click(); await p.keyboard.press('Escape'); await p.keyboard.press('Tab'); must(await p.evaluate(() => document.activeElement.textContent) === 'Запустить', 'Tab не вышел из редактора: ' + await p.evaluate(() => document.activeElement.className));
   }),
+  scenario('Симуляторы Redis и Kafka: цели достижимы руками', async () => {
+    const goals = async (p, n) => { await p.waitForFunction((n) => document.querySelectorAll('.goals li').length === n && document.querySelectorAll('.goals li.ok').length === n, n, { timeout: 8000 }); }, tab = (p, name) => p.locator('.sim .tabs button', { hasText: name }).first().click(), dial = (p, name, v) => p.locator('.sim .slider', { hasText: name }).locator('input').fill(String(v));
+    let p = await open('#/lesson/producer/acks'); await p.getByRole('button', { name: 'Отправить сообщение' }).click(); await p.locator('.brokers button').first().click(); await p.getByText('пропали, ошибки никто не увидел').waitFor(); await tab(p, 'acks=all'); await p.locator('.brokers button').nth(1).click(); await p.locator('.brokers button').nth(2).click(); await p.getByRole('button', { name: 'Отправить сообщение' }).click(); await goals(p, 2);
+    p = await open('#/lesson/log/key'); await tab(p, 'номер заказа'); await dial(p, 'Партиций', 4); await p.getByText('Добавить ещё одну').click(); await goals(p, 2);
+    p = await open('#/lesson/consumer/case'); await dial(p, 'Обработчиков', 9); await dial(p, 'Партиций', 12); await dial(p, 'Обработчиков', 12); await goals(p, 2);
+    p = await open('#/lesson/consumer/rebalance'); await tab(p, 'только переезжающие'); await tab(p, 'новый протокол'); await goals(p, 1);
+    p = await open('#/lesson/dlq/rules'); await tab(p, 'повторять на месте'); await tab(p, 'банк лежит'); await tab(p, '3 попытки'); await goals(p, 2);
+    for (const [lesson, names] of [['delivery/crash', ['сначала смещение', 'сначала работа', 'с таблицей inbox']], ['outbox/case', ['база, потом Kafka', 'Kafka, потом база', 'outbox']]]) { p = await open('#/lesson/' + lesson); for (const n of names) { await tab(p, n); for (const b of await p.locator('.code-steps button').all()) await b.click(); } await goals(p, 3); must(await p.locator('.code-steps .sad').count() === 0, 'в последнем варианте есть плохое место'); }
+    p = await open('#/lesson/cluster/cluster'); for (const [i, k] of ['cart:{42}', 'cart:{42}:promo', 'user:{42}'].entries()) await p.locator('.slots input').nth(i).fill(k); await goals(p, 1);
+    p = await open('#/lesson/ratelimit/case'); await dial(p, 'Первая пачка', 55); await dial(p, 'Вторая пачка', 60); await dial(p, 'Запросов в пачке', 10); await goals(p, 1);
+    p = await open('#/lesson/stampede/case'); await dial(p, 'Запросов ключа', 2000); await tab(p, 'один на процесс'); await goals(p, 2);
+  }),
   scenario('Термин открывается и закрывается', async () => { const p = await open('#/lesson/race/three'); await p.locator('.term').first().click(); await p.locator('.term-card:popover-open', { hasText: 'Двое прочитали' }).waitFor(); await p.keyboard.press('Escape'); must(!(await p.locator('.term-card:popover-open').count()), 'не закрылся'); }),
   scenario('Главная: перегрузка и починка', async () => {
     const p = await open(); await p.locator('.slider input').fill('4'); await p.getByText('Продажа встала').waitFor(); for (const b of await p.locator('.fixes input').all()) await b.check(); await p.getByText('Система держит до').waitFor();
   }),
-  scenario('Неизвестный адрес и будущая глава', async () => { const p = await open('#/lesson/nope'); await p.getByText('Такой главы нет').waitFor(); await p.goto(site.url + '#/lesson/outbox'); await p.getByText('Глава ещё пишется').waitFor(); await p.goto(site.url + '#/%E0%A4%A'); await p.locator('.hero').waitFor(); must(!p.errors.length, p.errors.join('; ')); }),
+  scenario('Неизвестный адрес и будущая глава', async () => { const p = await open('#/lesson/nope'); await p.getByText('Такой главы нет').waitFor(); if (soon) { await p.goto(site.url + '#/lesson/' + soon); await p.getByText('Глава ещё пишется').waitFor(); } await p.goto(site.url + '#/%E0%A4%A'); await p.locator('.hero').waitFor(); must(!p.errors.length, p.errors.join('; ')); }),
   ...[[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']].map(([w, scheme]) => scenario(`A10 все страницы, ширина ${w}, ${scheme}: нет ошибок и прокрутки вбок`, async () => {
     const p = await open('#/', { w, scheme }), list = ['#/', '#/review', '#/terms', '#/progress', ...ready.flatMap((c) => c.ready.steps.map((s) => `#/lesson/${c.id}/${s.id}`))], wide = [];
     for (const h of list) { await p.evaluate((x) => { location.hash = x; }, h); await p.waitForTimeout(120); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wide.push(h); }

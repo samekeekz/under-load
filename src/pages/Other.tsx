@@ -41,7 +41,7 @@ export function Lab({ id }: { id: string }) {
   useEffect(() => { setHtml(undefined); setLost(false); if (lab) { document.title = lab.title; loadLab(id).then((x) => setHtml(x?.html), () => setLost(true)); } }, [id]);
   if (!lab) return <main className="page"><h1>Такой лаборатории нет</h1><p><a href="#/">К карте курса</a></p></main>;
   return (
-    <main className="page"><p className="small muted">Лаборатория, {course.find((t) => t.id === lab.track)!.title.toLowerCase()}, около {lab.min} минут{lab.docker && ', нужен Docker'}</p><h1>{lab.title}</h1>
+    <main className="page"><p className="small muted">Лаборатория по теме «{course.find((t) => t.id === lab.track)!.title}», около {lab.min} минут{lab.docker && ', нужен Docker'}</p><h1>{lab.title}</h1>
       <p>Код лежит в репозитории, в папке <code>labs/{lab.id}</code>. <a href={`https://github.com/samekeekz/under-load/tree/main/labs/${lab.id}`} target="_blank" rel="noopener">Открыть на GitHub</a></p>
       {lost && <p className="bad-text">Условие не загрузилось. Проверь интернет и обнови страницу.</p>}
       {html && <Html html={html} className="prose" />}

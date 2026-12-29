@@ -1,0 +1,249 @@
+title: Повторы и DLQ
+about: Одно плохое сообщение держит всю партицию. А правило «три попытки и в сторону» выбросит здоровые, когда приляжет сосед.
+min: 40
+# case | Одно плохое сообщение держит очередь
+Воскресенье. Отставание растёт только в партиции 4, остальные чистые. В журнале одна и та же ошибка, сорок раз в минуту: «не удалось разобрать JSON». Восемь тысяч билетов ждут за ней.
+
+::: predict
+? Почему ждут все, если сломано одно сообщение?
+- Kafka остановила партицию из-за ошибок
++ Обработчик не может пройти дальше, не потеряв порядок и само сообщение
+- Не хватает обработчиков
+> Смещение это одно число. Пока сообщение не сделано, зафиксировать следующее значит признать это готовым. Код повторяет, и так без конца.
+:::
+
+Такое сообщение называют **ядовитым**. Лечить его повторами бесполезно: завтра оно будет таким же.
+
+# rules | Что делать с ошибкой
+Четыре простых правила и одно умнее. И две разные беды: сломанное сообщение и упавший сосед.
+
+::: sim retry
+Переключай беду и правило. Ни одно из простых не справится с обеими.
+:::
+
+::: q
+? Банк лежит полминуты, правило «3 попытки и в DLQ». Что окажется в DLQ?
++ Здоровые сообщения, которым просто не повезло со временем
+- Ничего
+- Только сломанные
+> Каждому дают три попытки за несколько секунд, а банк лежит тридцать. Чем быстрее обработчик, тем больше он выбросит.
+:::
+
+Отсюда главный вопрос урока: **виновато сообщение или мир вокруг?**
+
+| Ошибка | Кто виноват | Что делать |
+|---|---|---|
+| JSON не разобрался, нет обязательного поля | сообщение | сразу в [[dlq|DLQ]] |
+| Заказа с таким номером нет | сообщение, если порядок верный | в DLQ |
+| Таймаут, 503, база недоступна | сосед | ждать на месте, пауза всё длиннее |
+| 429 | мы спешим | ждать, сколько попросили |
+
+::: q
+? Почему ждать на месте не страшно, хотя партиция стоит?
++ Следующим сообщениям нужен тот же сосед, они бы тоже упали
+- Страшно, так делать нельзя
+> Отставание вырастет, зато порядок цел и ничего не потеряно. Сосед поднимется, и группа догонит.
+:::
+
+# code | Обработчик, который различает
+::: task cs
+Допиши `HandleAsync`.
+
+- `TimeoutException` и `IOException` это беда соседа: повторяй на месте, паузы 1, 2, 4, 8, 16 и дальше по 30 секунд. Без предела попыток.
+- Любая другая ошибка это беда сообщения: отправь его в DLQ с причиной и вернись, чтобы партиция пошла дальше.
+- Пока идёт остановка сервиса, ничего в DLQ не отправляй: пусть `OperationCanceledException` выйдет наружу.
+- Не получилось отправить в DLQ: ошибка должна выйти наружу, иначе сообщение пропадёт.
+--- start
+public record Record(string Key, string Value);
+
+public class Handler(
+    Func<Record, CancellationToken, Task> work,
+    Func<Record, string, Task> deadLetter,               // сообщение и причина
+    Func<TimeSpan, CancellationToken, Task> pause)
+{
+    public async Task HandleAsync(Record record, CancellationToken stop)
+    {
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            try { await work(record, stop); return; }
+            catch (Exception) { await pause(TimeSpan.FromSeconds(1), stop); }
+        }
+        await deadLetter(record, "3 попытки");
+    }
+}
+--- solution
+public record Record(string Key, string Value);
+
+public class Handler(
+    Func<Record, CancellationToken, Task> work,
+    Func<Record, string, Task> deadLetter,               // сообщение и причина
+    Func<TimeSpan, CancellationToken, Task> pause)
+{
+    public async Task HandleAsync(Record record, CancellationToken stop)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await work(record, stop);
+                return;
+            }
+            catch (Exception e) when (e is TimeoutException or IOException)
+            {
+                await pause(TimeSpan.FromSeconds(attempt < 5 ? 1 << attempt : 30), stop);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                await deadLetter(record, $"{e.GetType().Name}: {e.Message}");
+                return;
+            }
+        }
+    }
+}
+--- tests
+var r = new Record("order-41", "{}"); List<string> dead = []; List<double> pauses = []; int calls = 0;
+Handler New(Func<int, Exception?> fail, Func<Task>? dlq = null) { dead = []; pauses = []; calls = 0; return new((_, ct) => { ct.ThrowIfCancellationRequested(); if (++calls > 50) throw new OperationCanceledException("слишком много попыток"); var e = fail(calls); return e is null ? Task.CompletedTask : Task.FromException(e); }, (m, why) => { dead.Add($"{m.Key} {why}"); return dlq?.Invoke() ?? Task.CompletedTask; }, (t, ct) => { ct.ThrowIfCancellationRequested(); pauses.Add(t.TotalSeconds); return Task.CompletedTask; }); }
+async Task<string> Run(Handler h, CancellationToken stop = default) { try { await h.HandleAsync(r, stop); return "готово"; } catch (Exception e) { return e.GetType().Name; } }
+T.Equal("обычное сообщение", "готово", await Run(New(_ => null)));
+T.Check("одна попытка, DLQ пуст", calls == 1 && dead.Count == 0);
+T.Equal("сломанный JSON", "готово", await Run(New(_ => new System.Text.Json.JsonException("не разобрать"))));
+T.Check("сразу в DLQ, без пауз", calls == 1 && dead.Count == 1 && pauses.Count == 0, $"попыток {calls}, в DLQ {dead.Count}, пауз {pauses.Count}");
+T.Check("с причиной", dead.Count == 1 && dead[0].Contains("не разобрать"), dead.FirstOrDefault() ?? "пусто");
+T.Equal("банк лежал восемь попыток", "готово", await Run(New(n => n <= 8 ? new TimeoutException() : null)));
+T.Equal("паузы растут и упираются в 30", "1 2 4 8 16 30 30 30", string.Join(" ", pauses));
+T.Check("здоровое сообщение не выброшено", dead.Count == 0, $"в DLQ: {dead.Count}");
+T.Equal("оборванная связь тоже беда соседа", "готово", await Run(New(n => n <= 4 ? new IOException("связь оборвалась") : null)));
+T.Equal("в DLQ пусто", 0, dead.Count);
+T.Equal("сосед ожил, а сообщение сломано", "готово", await Run(New(n => n <= 2 ? new TimeoutException() : new FormatException("нет поля"))));
+T.Equal("тогда в DLQ", 1, dead.Count);
+using var stop = new CancellationTokenSource(); 
+T.Equal("остановка во время ожидания", "TaskCanceledException или OperationCanceledException", (await Run(New(n => { if (n == 3) stop.Cancel(); return new TimeoutException(); }), stop.Token)) is "TaskCanceledException" or "OperationCanceledException" ? "TaskCanceledException или OperationCanceledException" : "остановку проглотили");
+T.Equal("при остановке ничего не выбросили", 0, dead.Count);
+T.Equal("DLQ недоступна: ошибка вышла наружу", "InvalidOperationException", await Run(New(_ => new FormatException(), () => Task.FromException(new InvalidOperationException("Kafka лежит")))));
+--- bad
+public record Record(string Key, string Value);
+public class Handler(Func<Record, CancellationToken, Task> work, Func<Record, string, Task> deadLetter, Func<TimeSpan, CancellationToken, Task> pause)
+{
+    public async Task HandleAsync(Record record, CancellationToken stop)
+    {
+        for (int i = 0; ; i++)
+            try { await work(record, stop); return; }
+            catch (Exception e) when (e is TimeoutException or IOException) { await pause(TimeSpan.FromSeconds(i < 5 ? 1 << i : 30), stop); }
+            catch (Exception e) { try { await deadLetter(record, e.Message); } catch { } return; }
+    }
+}
+--- bad
+public record Record(string Key, string Value);
+public class Handler(Func<Record, CancellationToken, Task> work, Func<Record, string, Task> deadLetter, Func<TimeSpan, CancellationToken, Task> pause)
+{
+    public async Task HandleAsync(Record record, CancellationToken stop)
+    {
+        for (int i = 0; i < 6; i++)
+            try { await work(record, stop); return; }
+            catch (Exception e) when (e is TimeoutException or IOException) { await pause(TimeSpan.FromSeconds(i < 5 ? 1 << i : 30), stop); }
+            catch (Exception e) when (e is not OperationCanceledException) { await deadLetter(record, e.Message); return; }
+        await deadLetter(record, "долго");
+    }
+}
+--- hint
+Два `catch` с условием `when`: один для беды соседа, второй для всего остального, кроме отмены.
+--- hint
+Паузу считай от номера попытки: `1 << attempt`, начиная с шестой 30.
+:::
+
+::: note Пауза и `max.poll.interval.ms`
+Пока ждёшь на месте, вызывай `consumer.Pause(partitions)` и продолжай звать `Consume` с коротким ожиданием. Иначе через пять минут обработчика исключат из группы, и сосед начнёт то же ожидание сначала.
+:::
+
+# topic | Топик повторов
+Иногда ждать на месте дорого: сломан сосед только у части сообщений. Например, не отвечает один банк из пяти. Тогда неудачное сообщение кладут в отдельную тему и пробуют через полминуты, а основная идёт дальше.
+
+::: predict
+? Событие «оплачен» заказа 41 ушло в топик повторов. Следом в основной теме идёт «возврат» заказа 41. Что случится?
+- Kafka придержит «возврат»
++ «Возврат» обработают раньше «оплачен»
+- Оба уйдут в топик повторов
+> Порядок держался на том, что события лежат в одной партиции. Увёл одно, и порядка нет. Нужен порядок: уводи следом **все** события этого ключа, пока первое не решится.
+:::
+
+::: q
+? Когда топик повторов уместен?
++ Порядок не важен, а сбои касаются части сообщений
+- Всегда, это лучшее правило
+- Когда лежит общая база
+  > Тогда в топик повторов уйдёт всё подряд, и пользы ноль.
+> Письма, картинки, уведомления: идеально. Движение денег по одному счёту: нет.
+:::
+
+# after | DLQ это не мусорка
+Сообщение в DLQ это чей-то билет. Если туда никто не смотрит, это красивое слово вместо «потеряли».
+
+::: order
+? В DLQ появилось сообщение. Что дальше?
+1. Пришло оповещение: в DLQ не ноль
+2. По заголовкам видно причину, исходную тему, партицию и смещение
+3. Исправили код или данные
+4. Отправили сообщение обратно в исходную тему
+5. Обработчик принял его, а inbox не дал сделать лишнего
+> Для четвёртого шага заранее напиши маленькую команду. В три часа ночи её писать поздно.
+:::
+
+::: q
+? Что положить в DLQ вместе с сообщением?
++ Причину и текст ошибки
++ Исходные тему, партицию и смещение
++ Ключ и заголовки без изменений
+- Только номер заказа
+> Байты сообщения тоже не трогай: если не смог разобрать, не пытайся пересобрать.
+:::
+
+::: explain
+? Тебе предлагают: «Любая ошибка, три попытки, DLQ. Просто и надёжно». Разбери предложение.
+* сломанному сообщению повторы не нужны вовсе
+* при падении соседа здоровые сообщения уйдут в DLQ тысячами
+* разделить: беда сообщения или беда соседа
+* соседа ждём на месте, с растущей паузой
+* DLQ без наблюдения и обратной отправки это потеря
+> Правило смешивает две беды. Сломанный JSON не починится с третьего раза, его надо отложить сразу. А если лежит база, три попытки кончатся за секунды, и в DLQ полетят тысячи здоровых заказов, которые потом возвращать руками и без порядка. Поэтому смотрим на ошибку: виновато сообщение, сразу в DLQ с причиной; виноват сосед, ждём на месте с растущей паузой. И на DLQ ставим оповещение и команду «вернуть обратно».
+:::
+
+# quiz | Квиз
+::: quiz
+? Какая ошибка сразу ведёт в DLQ?
++ В сообщении нет обязательного поля
+- База не ответила за 5 секунд
+- Сосед вернул 503
+> Повтор её не исправит.
+
+? Чем опасно правило «3 попытки и в DLQ» при падении базы?
++ Здоровые сообщения уйдут в DLQ
+- Партиция остановится навсегда
+- База не поднимется
+> Все они не виноваты.
+
+? Что ломает топик повторов?
++ Порядок событий одного ключа
+- Хранение сообщений
+- Число партиций
+> Следующее событие того же заказа обгонит отложенное.
+
+? Паузы 1, 2, 4, 8, 16 секунд. Сколько секунд ждали всего до шестой попытки?
+= 31
+> 1 + 2 + 4 + 8 + 16.
+
+? DLQ недоступна. Что должен сделать обработчик?
++ Не фиксировать смещение и упасть с ошибкой
+- Записать в журнал и идти дальше
+  > Так сообщение пропадёт.
+- Удалить сообщение
+> Пока сообщение нигде не сохранено, двигаться нельзя.
+:::
+
+# more | Куда копать дальше
+::: sources
+статья | англ | Confluent, «Error Handling Patterns in Kafka» | https://www.confluent.io/blog/error-handling-patterns-in-kafka/ | Четыре схемы с картинками, включая повторы с сохранением порядка.
+статья | англ | Confluent, «Kafka Dead Letter Queue» | https://www.confluent.io/learn/kafka-dead-letter-queue/ | Что хранить и как возвращать.
+видео | англ | Kai Waehner, «Dead Letter Queue in Apache Kafka» | https://www.youtube.com/watch?v=tSfEB-HTnDQ | Двенадцать минут о том, как это делают в больших компаниях.
+статья | рус | Авито, «Kafka и микросервисы: обзор» | https://habr.com/ru/companies/avito/articles/465315/ | Чем живёт большая система на событиях.
+инструмент | англ | Redpanda Console | https://github.com/redpanda-data/console | Смотреть сообщения и заголовки в браузере, в том числе DLQ.
+:::
