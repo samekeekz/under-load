@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { chapters, terms } from '../content';
+import { chapters, course, labs, terms } from '../content';
 
 interface Hit { href: string; title: string; where: string; soon?: boolean }
 const ALL: Hit[] = [
   ...chapters.map((c) => ({ href: `#/lesson/${c.id}`, title: c.title, where: c.track.title + (c.ready ? '' : ', пишется'), soon: !c.ready })),
   ...chapters.flatMap((c) => c.ready?.steps.map((s) => ({ href: `#/lesson/${c.id}/${s.id}`, title: s.title, where: c.title })) ?? []),
+  ...labs.map((l) => ({ href: `#/lab/${l.id}`, title: l.title, where: `лаборатория, ${course.find((t) => t.id === l.track)!.title}` })),
   ...Object.values(terms).map((t) => ({ href: `#/terms/${t.id}`, title: t.title, where: `термин, ${t.en}` })),
 ];
 export function Search({ onClose }: { onClose: () => void }) {

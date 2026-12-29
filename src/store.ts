@@ -35,11 +35,12 @@ export const stepDone = (s: State, lesson: string, st: Ready['steps'][number]) =
 export function lessonPart(s: State, lesson: string) { const r = chapterById.get(lesson)?.ready; return r ? r.steps.filter((x) => stepDone(s, lesson, x)).length / r.steps.length : 0; }
 // Урок решён, когда сделаны все задания и сдан квиз.
 function settle(s: State, lesson: string): Partial<State> {
-  if (s.lessons[lesson]) return {};
-  const steps = chapterById.get(lesson)?.ready?.steps ?? [];
+  const steps = chapterById.get(lesson)?.ready?.steps;
+  if (s.lessons[lesson] || !steps) return {};
   return steps.every((x) => stepDone(s, lesson, x) || (!x.need.length && !x.quiz)) ? { lessons: { ...s.lessons, [lesson]: Date.now() } } : {};
 }
 export const mark = (path: string) => update((s) => { if (s.done[path]) return {}; const next = { ...s, done: { ...s.done, [path]: Date.now() } }; return { done: next.done, ...settle(next, path.split('/')[0]) }; });
+export const unmark = (path: string) => update((s) => { const { [path]: _, ...done } = s.done; return { done }; });
 export const setDraft = (key: string, text?: string) => update((s) => { const { [key]: _, ...rest } = s.drafts; return { drafts: text === undefined ? rest : { ...rest, [key]: text } }; });
 export const remember = (keys: string[], wrong: string[]) => update((s) => ({ review: enroll(s.review, keys, wrong, dayKey()) }));
 export const reviewed = (key: string, right: boolean) => update((s) => (s.review[key]?.due && s.review[key].due <= dayKey() ? { review: { ...s.review, [key]: answer(s.review[key], right, dayKey()) } } : {}));

@@ -9,6 +9,7 @@ import { json } from '@codemirror/legacy-modes/mode/javascript';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { highlightCode, classHighlighter } from '@lezer/highlight';
 import course from '../content/course.mjs';
+import labs from '../labs/labs.mjs';
 import { parseLesson } from './parse-lesson.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'src/generated');
@@ -102,8 +103,16 @@ for (const f of fs.readdirSync(path.join(ROOT, 'content/lessons')).filter((x) =>
   fs.writeFileSync(path.join(OUT, 'lessons', id + '.json'), JSON.stringify(lesson));
   ready[id] = { min: lesson.min, about: lesson.about, steps: lesson.steps.map((s) => ({ id: s.id, title: s.title, need: s.blocks.filter((b) => ['predict', 'q', 'task', 'order', 'bug', 'explain', 'trace'].includes(b.kind) || (b.kind === 'sim' && b.goal)).map((b) => b.id), quiz: s.blocks.some((b) => b.kind === 'quiz') })) };
 }
+// Лаборатории: условие из labs/<id>/README.md, первая строка это заголовок
+fs.mkdirSync(path.join(OUT, 'labs'));
+for (const lab of labs) {
+  if (!course.some((t) => t.id === lab.track)) throw new Error('лаборатория без трека: ' + lab.id);
+  const src = fs.readFileSync(path.join(ROOT, 'labs', lab.id, 'README.md'), 'utf8'), cut = src.indexOf('\n');
+  if (src.slice(0, cut) !== '# ' + lab.title) throw new Error(`лаборатория ${lab.id}: заголовок в README и labs.mjs разный`);
+  fs.writeFileSync(path.join(OUT, 'labs', lab.id + '.json'), JSON.stringify({ html: markdown(src.slice(cut + 1), 'лаборатория ' + lab.id) }));
+}
 const ids = course.flatMap((t) => t.chapters.map((c) => c.id));
 if (new Set(ids).size !== ids.length) throw new Error('повтор id главы');
-fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ course: course.map((t) => ({ ...t, chapters: t.chapters.map((c) => ({ ...c, hook: inline(c.hook, c.id), ...(ready[c.id] && { ready: ready[c.id] }) })) })), terms }));
+fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ course: course.map((t) => ({ ...t, chapters: t.chapters.map((c) => ({ ...c, hook: inline(c.hook, c.id), ...(ready[c.id] && { ready: ready[c.id] }) })) })), terms, labs }));
 const idle = Object.keys(terms).filter((k) => !used.has(k));
-console.log(`глав ${ids.length}, готово уроков ${Object.keys(ready).length}, терминов ${Object.keys(terms).length}${idle.length ? ', не упомянуты: ' + idle.join(', ') : ''}`);
+console.log(`глав ${ids.length}, готово уроков ${Object.keys(ready).length}, лабораторий ${labs.length}, терминов ${Object.keys(terms).length}${idle.length ? ', не упомянуты: ' + idle.join(', ') : ''}`);

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Question } from '../blocks/Question';
-import { chapterById, chapters, loadLesson, terms, type Question as Q } from '../content';
+import { chapterById, chapters, course, labs, loadLab, loadLesson, terms, type Question as Q } from '../content';
 import { dayKey, due, fixed, initial, parseState } from '../progress';
-import { forget, getState, replaceState, reviewed, useStore } from '../store';
+import { forget, getState, mark, unmark, replaceState, reviewed, useStore } from '../store';
 import { Html, plural } from '../ui/Html';
 
 // Очередь фиксируется при входе: вопрос не исчезает из-под рук после ответа.
@@ -31,6 +31,21 @@ export function Review() {
       {lost && <p className="bad-text">Вопрос не загрузился. Проверь интернет и <button className="link" onClick={() => location.reload()}>обнови страницу</button>.</p>}
       {item && <Question key={key} q={item.q} done={false} onDone={() => setSeen(true)} onFirst={(ok) => { reviewed(key, ok); if (ok) setRight(right + 1); setSeen(true); }} />}
       {seen && <p className="row"><button className="btn primary" onClick={() => setAt(at + 1)}>{at + 1 < queue.length ? 'Следующий вопрос' : 'Закончить'}</button></p>}
+    </main>
+  );
+}
+
+// Лаборатория: проект на своём компьютере. Отметку ставит сам ученик, когда тесты зелёные.
+export function Lab({ id }: { id: string }) {
+  const lab = labs.find((l) => l.id === id), [html, setHtml] = useState<string>(), [lost, setLost] = useState(false), done = useStore((s) => !!s.done[`lab/${id}`]);
+  useEffect(() => { setHtml(undefined); setLost(false); if (lab) { document.title = lab.title; loadLab(id).then((x) => setHtml(x?.html), () => setLost(true)); } }, [id]);
+  if (!lab) return <main className="page"><h1>Такой лаборатории нет</h1><p><a href="#/">К карте курса</a></p></main>;
+  return (
+    <main className="page"><p className="small muted">Лаборатория, {course.find((t) => t.id === lab.track)!.title.toLowerCase()}, около {lab.min} минут{lab.docker && ', нужен Docker'}</p><h1>{lab.title}</h1>
+      <p>Код лежит в репозитории, в папке <code>labs/{lab.id}</code>. <a href={`https://github.com/samekeekz/under-load/tree/main/labs/${lab.id}`} target="_blank" rel="noopener">Открыть на GitHub</a></p>
+      {lost && <p className="bad-text">Условие не загрузилось. Проверь интернет и обнови страницу.</p>}
+      {html && <Html html={html} className="prose" />}
+      <p className="row">{done ? <><strong className="ok-text">Сделана.</strong><button className="link" onClick={() => unmark(`lab/${id}`)}>Снять отметку</button></> : <button className="btn primary" onClick={() => mark(`lab/${id}`)}>Тесты зелёные, отметить</button>}<a className="link" href="#/">К карте курса</a></p>
     </main>
   );
 }

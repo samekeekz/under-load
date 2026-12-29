@@ -25,8 +25,13 @@ export interface Chapter { id: string; title: string; hook: string; ready?: Read
 export interface Track { id: string; title: string; about: string; chapters: Chapter[] }
 export interface Term { id: string; title: string; en: string; html: string }
 
+export interface Lab { id: string; track: string; title: string; hook: string; min: number; docker: boolean }
+
 export const course = raw.course as unknown as Track[];
 export const terms = raw.terms as Record<string, Term>;
+export const labs = raw.labs as Lab[];
+const papers = import.meta.glob<{ default: { html: string } }>('./generated/labs/*.json');
+export const loadLab = async (id: string) => (await papers[`./generated/labs/${id}.json`]?.())?.default;
 export const chapters = course.flatMap((t) => t.chapters.map((c) => ({ ...c, track: t })));
 export const chapterById = new Map(chapters.map((c) => [c.id, c]));
 const files = import.meta.glob<{ default: Lesson }>('./generated/lessons/*.json');

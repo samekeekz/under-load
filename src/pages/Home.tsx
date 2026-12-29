@@ -1,4 +1,4 @@
-import { chapterById, chapters, course, type Chapter } from '../content';
+import { chapterById, chapters, course, labs, type Chapter } from '../content';
 import { dayKey, due, fixed } from '../progress';
 import { LoadSim } from '../sims/Load';
 import { lessonPart, useStore } from '../store';
@@ -25,7 +25,8 @@ export function Home() {
         <div className="tracks">{course.map((t) => (
           <section key={t.id} className="course-track" aria-labelledby={`t-${t.id}`}>
             <header><h3 id={`t-${t.id}`}>{t.title}</h3><p>{t.about}</p></header>
-            <ul>{t.chapters.map((c) => { const st = status(c); return <li key={c.id} className={st.c}>{c.ready ? <a href={`#/lesson/${c.id}`}>{c.title}</a> : <span>{c.title}</span>}<span className="hook"><Inline html={c.hook} /></span><span className="state">{st.t}</span></li>; })}</ul>
+            <ul>{t.chapters.map((c) => { const st = status(c); return <li key={c.id} className={st.c}>{c.ready ? <a href={`#/lesson/${c.id}`}>{c.title}</a> : <span>{c.title}</span>}<span className="hook"><Inline html={c.hook} /></span><span className="state">{st.t}</span></li>; })}
+              {labs.filter((l) => l.track === t.id).map((l) => <li key={l.id} className={s.done[`lab/${l.id}`] ? 'done' : 'open'}><a href={`#/lab/${l.id}`}>Лаборатория: {l.title}</a><span className="hook">{l.hook}</span><span className="state">{s.done[`lab/${l.id}`] ? 'сделана' : `${l.min} мин`}</span></li>)}</ul>
           </section>
         ))}</div>
       </section>
