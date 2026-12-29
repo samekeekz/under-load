@@ -19,7 +19,7 @@ export function Check() {
     return (
       <main className="page"><h1>Диагностика</h1>
         <p className="lead">Верно {right} из {TOTAL}. {start ? 'Ниже разделы в том порядке, в каком их стоит проходить: сначала пробелы.' : 'Пробелов не нашлось. Бери лаборатории и system design: там сложнее всего.'}</p>
-        <ol className="plan">{plan.map((t) => (
+        <ol className="advice">{plan.map((t) => (
           <li key={t.track} className={{ слабо: 'weak', средне: 'fair', сильно: 'strong' }[t.level]}>
             <h2>{title(t.track)}</h2><p className="level">{t.level}, {t.right} из 4</p>
             {t.missed.length > 0 ? <p>Начни с {plural(t.missed.length, 'главы', 'глав', 'глав')}: {t.missed.map((c, i) => <span key={c}>{i > 0 && ', '}<a href={`#/lesson/${c}`}>{chapterById.get(c)!.title}</a></span>)}.</p> : <p className="muted">Можно оставить на потом: пробеги квизы и задания.</p>}
@@ -32,7 +32,7 @@ export function Check() {
   return (
     <main className="page"><h1>Диагностика</h1>
       {at === 0 && !seen && <p className="lead">Сорок вопросов, по четыре на раздел, около двадцати минут. В конце увидишь, где пробелы и с чего начать. Можно прерваться: ответы сохранятся.</p>}
-      <p className="muted">Вопрос {at + 1} из {TOTAL}{item && `, ${title(item.track)}`}</p><progress className="bar" value={at + (seen ? 1 : 0)} max={TOTAL} aria-label="Сколько пройдено" />
+      <p className="muted">Вопрос {at + 1} из {TOTAL}{item && `, ${title(item.track)}`}</p><progress className="done-bar" value={at + (seen ? 1 : 0)} max={TOTAL} aria-label="Сколько пройдено" />
       {lost && <p className="bad-text">Вопросы не загрузились. Проверь интернет и <button className="link" onClick={() => location.reload()}>обнови страницу</button>.</p>}
       {item && <Probe key={item.chapter} q={item.q} onAnswer={(ok) => { probed(item.chapter, ok); setSeen(true); }} />}
       {seen && item && <p className="row"><button className="btn primary" onClick={next} autoFocus>{at + 1 < TOTAL ? 'Дальше' : 'Показать, где пробелы'}</button><a className="link" href={`#/lesson/${item.chapter}`}>Глава «{chapterById.get(item.chapter)!.title}»</a></p>}

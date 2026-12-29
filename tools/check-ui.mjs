@@ -119,7 +119,7 @@ const all = [
       if (i === 6) { await p.waitForTimeout(400); await p.reload(); await p.getByText('Вопрос 7 из 40').waitFor(); }
       await reply(x, x.track !== weak); await p.getByRole('button', { name: i < 39 ? 'Дальше' : 'Показать, где пробелы' }).click();
     }
-    await p.getByText('Верно 36 из 40').waitFor(); must(await p.locator('.plan li').count() === 10 && await p.locator('.plan li.weak').count() === 1 && (await p.locator('.plan li').first().getAttribute('class')) === 'weak', 'порядок разделов');
+    await p.getByText('Верно 36 из 40').waitFor(); must(await p.locator('.advice li').count() === 10 && await p.locator('.advice li.weak').count() === 1 && (await p.locator('.advice li').first().getAttribute('class')) === 'weak', 'порядок разделов');
     await p.waitForTimeout(400); const s = await saved(p); must(Object.keys(s.check).length === 40 && !Object.keys(s.lessons).length && !Object.keys(s.done).length, 'диагностика закрыла главу');
     await p.goto(site.url + '#/'); await p.locator('.hero .btn.primary', { hasText: 'Начать' }).waitFor(); must((await p.locator('.hero .btn.primary').getAttribute('href')) === '#/lesson/' + list[4].chapter, 'главная не предлагает пробел'); must(!p.errors.length, p.errors[0]);
   }),
@@ -136,6 +136,14 @@ const all = [
     const md = fs.readFileSync(path.resolve(import.meta.dirname, '../content/lessons/dataloader.md'), 'utf8'), at = md.indexOf('::: task gql'), step = md.slice(0, at).match(/^# \w+ \|/gm).at(-1).match(/\w+/)[0];
     const q = await open(`#/lesson/dataloader/${step}`), task = q.locator('.task').first(); await task.getByRole('button', { name: 'Проверить' }).click(); await task.locator('.checks .no').first().waitFor({ timeout: 15000 });
     await write(q, md.slice(at).split('--- solution\n')[1].split('\n---')[0], await q.locator('.cm-content').evaluateAll((all) => all.findIndex((x) => x.closest('.task')))); await task.getByRole('button', { name: 'Проверить' }).click(); await task.getByText('Решено.', { exact: true }).waitFor({ timeout: 15000 });
+  }),
+  scenario('Кнопки под редактором видны целиком и нажимаются, номера строк напротив строк', async () => {
+    for (const [hash, w] of [['#/lesson/payments/ledger', 390], ['#/lesson/race/lost', 1280], ['#/lesson/indexes/slow', 390], ['#/lesson/ratelimit/log', 390], ['#/lesson/gqlexec/tree', 1280]]) {
+      const p = await open(hash, { w }); await p.locator('.cm-content').first().waitFor(); await p.waitForTimeout(500);
+      const bad = await p.evaluate(async () => { const out = []; for (const b of document.querySelectorAll('.pane .btn')) { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); for (const [x, y] of [[r.left + 8, r.top + 4], [r.right - 8, r.bottom - 4]]) if (!b.contains(document.elementFromPoint(x, y))) out.push(b.textContent + ' закрыта'); }
+        for (const e of document.querySelectorAll('.cm-editor')) { e.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); const g = [...e.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].filter((x) => x.style.visibility !== 'hidden'), l = [...e.querySelectorAll('.cm-line')]; for (let i = 0; i < Math.min(g.length, l.length); i++) if (Math.abs(g[i].getBoundingClientRect().top - l[i].getBoundingClientRect().top) > 2) { out.push('номер строки ' + (i + 1)); break; } } return out; });
+      must(!bad.length, `${hash}: ${bad.join(', ')}`); await p.context().close();
+    }
   }),
   scenario('Термин открывается и закрывается', async () => { const p = await open('#/lesson/race/three'); await p.locator('.term').first().click(); await p.locator('.term-card:popover-open', { hasText: 'Двое прочитали' }).waitFor(); await p.keyboard.press('Escape'); must(!(await p.locator('.term-card:popover-open').count()), 'не закрылся'); }),
   scenario('Главная: перегрузка и починка', async () => {
