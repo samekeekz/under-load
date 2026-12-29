@@ -30,10 +30,11 @@ const list = {
     const p = await open('#/lesson/race/lost'); await write(p, 'var g = new Lock(); int n = 0;\nawait Task.WhenAll(Enumerable.Range(0, 400).Select(i => Task.Run(async () => { for (int k = 0; k < 5; k++) { await Task.Delay(1 + i % 7); lock (g) n++; } })));\nConsole.WriteLine($"итого {n}");');
     for (let k = 0; k < 4; k++) { await press(p, 'Запустить'); await p.waitForTimeout(150); await p.locator('.console', { hasText: 'итого 2000' }).waitFor({ timeout: 15000 }); }
   },
+  // В одиночку остановка занимает до 0,2 с; здесь запас на то, что все сценарии идут разом.
   'Остановить: кнопки сразу живые, C# и SQL работают дальше': async () => {
-    const p = await open('#/lesson/race/lost'); await write(p, 'while (true) { }'); await press(p, 'Запустить'); await p.waitForTimeout(2500); await press(p, 'Остановить'); await p.locator('.btn[aria-disabled="false"]', { hasText: 'Запустить' }).waitFor({ timeout: 1500 }); must(!(await p.locator('.output .bad-text').count()), 'остановка показана ошибкой');
+    const p = await open('#/lesson/race/lost'); await write(p, 'while (true) { }'); await press(p, 'Запустить'); await p.waitForTimeout(2500); await press(p, 'Остановить'); await p.locator('.btn[aria-disabled="false"]', { hasText: 'Запустить' }).waitFor({ timeout: 5000 }); must(!(await p.locator('.output .bad-text').count()), 'остановка показана ошибкой');
     await write(p, 'Console.WriteLine(6 * 7);'); await press(p, 'Запустить'); await p.locator('.console', { hasText: '42' }).waitFor({ timeout: 20000 });
-    await p.goto(site.url + '#/lesson/indexes/create'); await write(p, 'select count(*) from generate_series(1, 200000000);'); await press(p, 'Запустить'); await p.waitForTimeout(4000); await press(p, 'Остановить'); await p.locator('.btn[aria-disabled="false"]', { hasText: 'Запустить' }).waitFor({ timeout: 1500 });
+    await p.goto(site.url + '#/lesson/indexes/create'); await write(p, 'select count(*) from generate_series(1, 200000000);'); await press(p, 'Запустить'); await p.waitForTimeout(4000); await press(p, 'Остановить'); await p.locator('.btn[aria-disabled="false"]', { hasText: 'Запустить' }).waitFor({ timeout: 5000 });
     await write(p, 'select 6 * 7 as x;'); await press(p, 'Запустить'); await p.locator('.result td', { hasText: '42' }).waitFor({ timeout: 25000 });
   },
   'SQL: одинаковые имена колонок, время и большие числа без искажений': async () => {
@@ -54,6 +55,18 @@ const list = {
     const p = await open('#/lesson/race/lost'); for (const file of ['**/cs/index.html', '**/_framework/dotnet.js', '**/refs/*/System.Runtime.dll']) {
       await p.context().route(file, (r) => (file.includes('refs') ? r.fulfill({ status: 503, body: '' }) : r.abort())); await press(p, 'Запустить'); await p.locator('.output .bad-text', { hasText: 'Компилятор C# не загрузился' }).waitFor({ timeout: 20000 }); await p.context().unroute(file); }
     await press(p, 'Запустить'); await p.locator('.console', { hasText: 'Продано' }).waitFor({ timeout: 25000 });
+  },
+  'Среда .NET замерла или упала на старте: сайт сам берёт новую рамку': async () => {
+    for (const [how, trick] of [['замерла', 'await new Promise(() => {});'], ['упала', "setTimeout(() => { throw new Error('unreachable'); }); await new Promise(() => {});"]]) {
+      const p = await open('#/lesson/race/lost'); let asked = 0; await p.context().route('**/cs/main.js', async (r) => { asked++; const got = await r.fetch(), body = await got.text(); await r.fulfill({ response: got, body: asked > 1 ? body : body.replace("say({ cs: 'started' });", trick) }); });
+      const from = Date.now(); await press(p, 'Запустить'); await p.locator('.console', { hasText: 'Продано' }).waitFor({ timeout: 30000 }); must(asked === 2, `${how}: рамок ${asked}`); must(how === 'замерла' || Date.now() - from < 11000, `упала, а ждали ${Date.now() - from} мс`); must(!(await p.getByText('Проверь интернет').count()), 'сайт винит интернет'); await p.context().close();
+    }
+  },
+  'Остановить во время загрузки C#: кнопки не умирают': async () => {
+    const p = await open('#/lesson/race/lost'); let n = 0; await p.context().route('**/_framework/*.wasm', async (r) => { await new Promise((f) => setTimeout(f, 150 * ++n)); await r.continue().catch(() => {}); });
+    await press(p, 'Запустить'); await p.getByText(/Загружаю компилятор C#/).first().waitFor({ timeout: 20000 }); await press(p, 'Остановить'); await p.locator('.btn[aria-disabled="false"]', { hasText: 'Запустить' }).first().waitFor({ timeout: 1500 });
+    for (let i = 0; i < 20; i++) { await p.waitForTimeout(150); must(await p.locator('.btn[aria-disabled="false"]', { hasText: 'Запустить' }).count(), `через ${i * 150} мс кнопка снова мёртвая`); }
+    await press(p, 'Запустить'); await p.locator('.console', { hasText: 'Продано' }).waitFor({ timeout: 60000 });
   },
   'Квиз: стрелка не уносит с начатых ответов; повторение без сети говорит об этом': async () => {
     const p = await open('#/lesson/race/quiz'); await p.locator('.quiz .option').first().click(); await p.locator('.quiz legend').first().click(); await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(300); must(p.url().endsWith('/quiz'), 'ушли из квиза');

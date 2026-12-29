@@ -13,28 +13,45 @@ export class Stopped extends Error {}
 let frame: HTMLIFrameElement | undefined, booting: Promise<Api> | undefined, busy = Promise.resolve(), cancel: (() => void) | undefined;
 const watchers = new Set<(part: number) => void>();
 
-export function boot(onProgress?: (part: number) => void): Promise<Api> {
-  if (onProgress) watchers.add(onProgress);
-  booting ??= new Promise<Api>((done, fail) => {
-    if (!crossOriginIsolated) return fail(new Error('Браузер не дал странице потоки. Обнови страницу; если не помогло, открой сайт в обычном окне, не в приватном.'));
+// Среда .NET с потоками изредка замирает или падает на старте, когда всё уже скачано: под перегрузкой до двух раз из ста. Тогда берём новую рамку.
+const START_MS = [12_000, 25_000, 45_000];
+class Stuck extends Error { constructor() { super('Компилятор C# скачался, но не запустился. Закрой лишние вкладки и запусти ещё раз.'); } }
+let turn = 0; // рамку сменили: прежний запуск больше ничего не решает
+function start(limit: number): Promise<Api> {
+  return new Promise<Api>((done, fail) => {
     const el = (frame = document.createElement('iframe'));
-    let watch = 0;
+    let watch = 0, full = false;
     const end = (f: () => void) => { clearTimeout(watch); removeEventListener('message', listen); f(); };
     const lost = (why: string) => end(() => fail(new Error(`Компилятор C# не загрузился: ${why}. Проверь интернет и запусти ещё раз.`)));
-    const quiet = () => { clearTimeout(watch); watch = window.setTimeout(() => lost('загрузка остановилась'), SILENCE_MS); };
+    const quiet = (loaded = false) => { clearTimeout(watch); watch = window.setTimeout(() => (loaded ? end(() => fail(new Stuck())) : lost('загрузка остановилась')), loaded ? limit : SILENCE_MS); };
     const listen = (e: MessageEvent) => {
       if (e.source !== el.contentWindow || !e.data?.cs) return;
-      quiet();
+      if (e.data.cs === 'progress' && e.data.part >= 1) full = true;
+      if (e.data.cs === 'crashed') return full ? end(() => fail(new Stuck())) : undefined; // пока качаем, об ошибке скажет сама загрузка
+      quiet(full && e.data.cs === 'progress');
       if (e.data.cs === 'progress') watchers.forEach((f) => f(e.data.part));
-      else if (e.data.cs === 'ready') end(() => done((el.contentWindow as unknown as { cs: Api }).cs)); else lost(e.data.message);
+      else if (e.data.cs === 'ready') end(() => done((el.contentWindow as unknown as { cs: Api }).cs));
+      else if (e.data.cs === 'failed') lost(e.data.message);
     };
     el.hidden = true; el.title = 'Исполнитель C#'; el.src = new URL('cs/index.html', document.baseURI).href;
     el.onload = () => { let title = ''; try { title = el.contentDocument?.title ?? ''; } catch { /* страница ошибки браузера */ } if (title !== el.title) lost('нет связи'); };
     addEventListener('message', listen); quiet(); document.body.append(el);
-  }).catch((e) => { stop(); throw e; });
-  return booting.finally(() => onProgress && watchers.delete(onProgress));
+  });
 }
-export function stop() { frame?.remove(); frame = undefined; booting = undefined; }
+async function boots(): Promise<Api> {
+  if (!crossOriginIsolated) throw new Error('Браузер не дал странице потоки. Обнови страницу; если не помогло, открой сайт в обычном окне, не в приватном.');
+  const mine = turn;
+  for (let i = 0; ; i++) try { return await start(START_MS[i]); } catch (e) {
+    if (mine !== turn) throw e;
+    if (!(e instanceof Stuck) || i + 1 === START_MS.length) { stop(); throw e; }
+    frame?.remove();
+  }
+}
+export function boot(onProgress?: (part: number) => void): Promise<Api> {
+  if (onProgress) watchers.add(onProgress);
+  return (booting ??= boots()).finally(() => onProgress && watchers.delete(onProgress));
+}
+export function stop() { turn++; frame?.remove(); frame = undefined; booting = undefined; }
 // Новую рамку готовим заранее, пока ученик читает результат.
 const renew = () => { stop(); boot().catch(() => undefined); };
 export const cancelRun = () => cancel?.();
@@ -66,7 +83,7 @@ async function execute(code: string, tests: string | undefined, onProgress?: (pa
       if (api.megabytes() > FULL_MB) return seen({ error: 'Программе не хватило памяти: создано слишком много потоков или объектов' });
       if (started ? now - started > LIMIT_MS : now - begun > COMPILE_MS) return seen({ hung: true });
     }
-  } finally { cancel = undefined; }
+  } finally { cancel = undefined; if (onProgress) watchers.delete(onProgress); } // остановили во время загрузки: кнопкам о ней больше не сообщаем
 }
 export function runCs(code: string, tests?: string, onProgress?: (part: number) => void, rules?: Rule[]): Promise<CsResult> {
   // правила по коду показываем, только если до проверок дошло

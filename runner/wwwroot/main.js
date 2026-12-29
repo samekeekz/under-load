@@ -1,11 +1,14 @@
 // Страница-владелец ждёт window.cs и зовёт его напрямую: рамка с того же адреса.
 const say = (message) => parent.postMessage(message, location.origin);
 const load = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ответ ${r.status}`); return r; };
+// Среда упала, пока запускалась: ждать её дальше нечего, страница возьмёт новую рамку.
+const fell = () => say({ cs: 'crashed' }); addEventListener('error', fell); addEventListener('unhandledrejection', fell);
 try {
   const { dotnet } = await import('./_framework/dotnet.js');
   const { getAssemblyExports, getConfig, runMain, localHeapViewU8, Module } = await dotnet
     .withModuleConfig({ onDownloadResourceProgress: (loaded, total) => say({ cs: 'progress', part: total ? loaded / total : 0 }) })
     .create();
+  say({ cs: 'started' });
   const { Runner } = await getAssemblyExports(getConfig().mainAssemblyName);
   runMain();
   const { dir, files } = await (await load('./refs/list.json')).json();
