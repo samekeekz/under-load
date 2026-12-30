@@ -1,6 +1,6 @@
 // Поломки, которые уже находили: каждая здесь сценарием, чтобы не вернулась. Сайт собранный, как на GitHub Pages.
 import { serve } from './serve.mjs';
-import { browser, finish, lesson, must, open, saved, scenario, site, write } from './ui-kit.mjs';
+import { browser, few, finish, lesson, must, open, saved, scenario, site, write } from './ui-kit.mjs';
 
 const only = process.argv[2], press = (p, name) => p.getByRole('button', { name }).click();
 const list = {
@@ -81,4 +81,4 @@ const list = {
     await q.context().route('**/assets/race-*.js', (r) => r.abort()); await q.evaluate(() => { sessionStorage.setItem('renewed', String(Date.now())); location.hash = '#/review'; }); await q.getByText('Вопрос не загрузился').waitFor({ timeout: 8000 });
   },
 };
-await browser.version(); await finish(Object.entries(list).filter(([name]) => !only || name.includes(only)).map(([name, run]) => scenario(name, run)));
+await browser.version(); await finish(few(Object.entries(list).filter(([name]) => !only || name.includes(only)).map(([name, run]) => () => scenario(name, run)), 4));

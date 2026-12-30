@@ -22,6 +22,8 @@ export async function scenario(name, run) { try { await run(); passed++; console
 export const must = (ok, text) => { if (!ok) throw new Error(text); };
 export const write = async (page, code, n = 0) => { const box = page.locator('.cm-content').nth(n); await box.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace'); await page.evaluate((t) => { const d = new DataTransfer(); d.setData('text/plain', t); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, code); };
 export const saved = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('under-load.v1') ?? '{}'));
+/** По нескольку сразу: полтора десятка вкладок с .NET разом душат машину, и сценарии падают по времени. */
+export const few = (jobs, n) => { const left = [...jobs]; return Array.from({ length: n }, async () => { for (let job; (job = left.shift()); ) await job(); }); };
 export async function finish(all) {
   await Promise.all(all); await browser.close(); site.close();
   console.log(`сценариев ${passed}, упало ${fails.length}`); process.exit(fails.length ? 1 : 0);
