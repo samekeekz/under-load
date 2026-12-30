@@ -45,7 +45,8 @@ npm run dev
 ## Как добавить главу
 
 1. Создай `content/lessons/<id>.md`. Идентификатор возьми из `content/course.mjs`, формат описан в начале `tools/parse-lesson.mjs`.
-2. `npm run build`, затем `npm run check:lessons -- <id>`.
+2. Порядок шагов: случай, теория (`# theory`: рисунок и вопросы собеседования обязательны), практика, квиз, конспект (`# gist`), источники (`# more`). За этим следит `npm test`.
+3. `npm run build`, затем `npm run check:lessons -- <id>`.
 
 ## Что где
 

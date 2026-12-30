@@ -27,12 +27,12 @@ node api 0,0 | HTTP | методы API
 node kafka 0,2 | Kafka | обработчик
 node app 1,1 | Действие | купить билет
 node dom 2,1 | Правила | заказ, цена
-node db 3,0 | EF Core
+node db 1,0 | EF Core
 node bank 1,2 | Банк | клиент
 wire api > app
 wire kafka > app
 wire app > dom
-wire db > dom
+wire db > app
 wire bank > app
 > Все стрелки идут к центру. В правилах нет ни одного `using` на базу или HTTP, поэтому они переживут смену и того и другого.
 :::
