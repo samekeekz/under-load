@@ -5,6 +5,7 @@ import { Predict, Question, Quiz } from '../blocks/Question';
 import { chapterById, chapters, loadLesson, type Block, type Lesson as Data, type Question as Q } from '../content';
 import { fixed } from '../progress';
 import { DesignView } from '../blocks/Design';
+import { AskedView, LanesView, SchemeView } from '../blocks/Theory';
 import { TraceView } from '../blocks/Trace';
 import { SIMS } from '../sims';
 import { mark, quizScore, remember, stepDone, update, useStore } from '../store';
@@ -24,6 +25,9 @@ function BlockView({ block, lesson, step }: { block: Block; lesson: string; step
     case 'explain': return <ExplainView block={block} path={path} done={done} onDone={onDone} />;
     case 'trace': return <TraceView block={block} done={done} onDone={onDone} />;
     case 'design': return <DesignView block={block} done={done} onDone={onDone} />;
+    case 'scheme': return <SchemeView block={block} />;
+    case 'lanes': return <LanesView block={block} />;
+    case 'asked': return <AskedView block={block} />;
     case 'note': return <Note title={block.title} text={block.text} />;
     case 'sources': return <Sources list={block.list} />;
     case 'sim': { const Sim = SIMS[block.name]; return <section className="sim-wrap" aria-label="Симулятор">{block.goal && <div className="goal"><h3 className="work-title">{block.name === 'interleave' ? 'Сломай сам' : 'Попробуй сам'}{done && <span className="badge ok">получилось</span>}</h3><Html html={block.goal} className="prose" /></div>}<Sim params={block.params} onGoal={onDone} /></section>; }

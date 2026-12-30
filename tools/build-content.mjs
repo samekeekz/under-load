@@ -60,7 +60,7 @@ function markdown(src, where) {
     else if (l.startsWith('## ')) { flush(); out.push(`<h3>${inline(l.slice(3), where)}</h3>`); }
     else if (l.startsWith('|')) {
       flush(); const rows = []; for (; lines[i]?.startsWith('|'); i++) rows.push(lines[i].slice(1, lines[i].lastIndexOf('|')).split(/(?<!\\)\|(?![^[\]]*\]\])/).map((c) => inline(c.trim().replace(/\\\|/g, '|'), where))); i--;
-      out.push(`<div class="table"><table><thead><tr>${rows[0].map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${rows.slice(2).map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      const cols = rows[0].map((c) => c.replace(/<[^>]+>/g, '')); out.push(`<div class="table${cols.length > 2 ? ' many' : ''}"><table><thead><tr>${rows[0].map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${rows.slice(2).map((r) => `<tr>${r.map((c, k) => `<td${cols.length > 2 && k && cols[k] ? ` data-label="${cols[k]}"` : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
     } else if (ITEM.test(l)) {
       flush(); const tag = /^\d/.test(l) ? 'ol' : 'ul', items = [];
       for (; i < lines.length && (ITEM.test(lines[i]) || /^ {2,}\S/.test(lines[i])); i++) { const m = lines[i].match(ITEM); if (m) items.push(m[2]); else items[items.length - 1] += ' ' + lines[i].trim(); } i--;
@@ -95,6 +95,9 @@ function render(b, w) {
     case 'trace': return { ...b, title: inline(b.title, w), panes: b.panes.map((x) => inline(x, w)), code: b.code ? codeLines(b.code, b.lang) : undefined, frames: b.frames.map((f) => ({ ...f, values: f.values.map((x) => inline(x, w)), say: markdown(f.say, w), ...(f.q && { q: question(f.q, w) }) })) };
     case 'sim': return { ...b, goal: b.goal ? markdown(b.goal, w) : '' };
     case 'design': return { ...b, title: inline(b.title, w), why: inline(b.why, w), choices: b.choices.map((c) => ({ ...c, text: inline(c.text, w), options: c.options.map((o) => ({ ...o, text: inline(o.text, w) })) })), cases: b.cases.map((c) => ({ text: inline(c.text, w), rules: c.rules.map((r) => ({ ...r, say: inline(r.say, w) })) })) };
+    case 'scheme': return { ...b, title: inline(b.title, w), why: inline(b.why, w) };
+    case 'lanes': return { ...b, title: inline(b.title, w), why: inline(b.why, w) };
+    case 'asked': return { ...b, list: b.list.map((x) => ({ q: inline(x.q, w), a: markdown(x.a, w) })) };
     case 'note': return { ...b, title: inline(b.title, w), text: markdown(b.text, w) };
     default: return b;
   }

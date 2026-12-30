@@ -15,13 +15,16 @@
 //   ::: design Название       собери схему: «node id 1,0 | Имя | подпись | условие», «wire a > b | подпись | условие» (~> это событие), «choice id | вопрос» и «- id | вариант»,
 //                             «case испытание» и «yes|no | условие | что будет» (первое подошедшее), «> вывод». Условие: «cache=redis/memory, key=seq» или «*». Столбец 0–3, строка 0–2.
 //   ::: note Заголовок        врезка
+//   ::: scheme Название       схема в теории: «node id 1,0 | Имя | подпись», «wire a > b | подпись» (~> пунктир), «> что на ней видно»
+//   ::: lanes Название        лента времени: «time 0-50 мс», «key work | считает» (виды work, ready, wait, bad), «Поток А | work 0-10 текст | wait 10-34», «> что на ней видно»
+//   ::: asked                 вопросы с собеседований: «? вопрос», «> ответ»; ответ раскрывается по щелчку
 //   ::: sources               «вид | язык | название | адрес | зачем открывать»
 //   ::: quiz                  вопросы подряд
 //   :::                       конец блока
 import { box, crosses, every, judge, match, span } from '../src/blocks/design.model.ts';
 
 export const ACTIVE = ['predict', 'q', 'run', 'task', 'order', 'bug', 'explain', 'trace', 'sim', 'design'];
-const KINDS = [...ACTIVE, 'note', 'sources', 'quiz'];
+const KINDS = [...ACTIVE, 'note', 'sources', 'quiz', 'scheme', 'lanes', 'asked'];
 const SOURCE_KINDS = ['документация', 'статья', 'книга', 'видео', 'инструмент', 'курс'];
 
 export function parseQuestions(text, where) {
@@ -160,6 +163,13 @@ export function parseBlock(head, body, where) {
       return { kind, name: m[1], params: m[2] ? JSON.parse(m[2]) : {}, goal: body.trim() };
     }
     case 'design': return parseDesign(lines.filter((l) => l.trim()), arg, where);
+    case 'scheme': return parseScheme(lines, arg, where);
+    case 'lanes': return parseLanes(lines, arg, where);
+    case 'asked': {
+      const list = []; for (const l of lines) { if (l.startsWith('? ')) list.push({ q: l.slice(2), a: '' }); else if (l.startsWith('> ') && list.length) list.at(-1).a += (list.at(-1).a ? '\n\n' : '') + l.slice(2); else throw new Error(`${where}: вопрос с собеседования: ${l}`); }
+      if (list.length < 3 || list.some((x) => !x.a)) throw new Error(`${where}: нужны хотя бы три вопроса с ответами`);
+      return { kind, list };
+    }
     case 'note': if (!arg) throw new Error(`${where}: врезка без заголовка`); return { kind, title: arg, text: body.trim() };
     case 'sources': return { kind, list: lines.map((l) => {
       const [type, lang, title, url, why] = l.split(' | ').map((s) => s.trim());
@@ -168,6 +178,37 @@ export function parseBlock(head, body, where) {
     }) };
     default: throw new Error(`${where}: неизвестный блок ${kind}`);
   }
+}
+
+// Схема без выбора: те же узлы и стрелки, что в «собери схему».
+function parseScheme(lines, title, where) {
+  const nodes = [], wires = [], bad = (t) => { throw new Error(`${where}: схема: ${t}`); }; let why = '';
+  for (const line of lines) {
+    const [head, ...rest] = line.split(/\s+\|(?=\s|$)/).map((s) => s.trim()); let m;
+    if ((m = head.match(/^node ([\w-]+) ([0-3]),([0-2])$/))) { const [name, sub = ''] = rest; if (!name || name.length > 12 || sub.length > 16) bad(`узел ${line}`); nodes.push({ id: m[1], col: +m[2], row: +m[3], name, sub, when: [] }); }
+    else if ((m = head.match(/^wire ([\w-]+) (~?>) ([\w-]+)$/))) { const [text = ''] = rest; if (text.length > 11) bad(`подпись ${text}`); wires.push({ from: m[1], to: m[3], event: m[2] === '~>', text, when: [] }); }
+    else if (line.startsWith('> ')) why = why ? `${why} ${line.slice(2)}` : line.slice(2);
+    else bad(`непонятная строка: ${line}`);
+  }
+  const by = new Map(nodes.map((n) => [n.id, n]));
+  if (!title || !why || nodes.length < 2 || !wires.length || by.size !== nodes.length) bad('нужны название, вывод, два разных узла и стрелка');
+  if (wires.some((w) => !by.has(w.from) || !by.has(w.to)) || nodes.some((n) => !wires.some((w) => w.from === n.id || w.to === n.id))) bad('стрелка в никуда или узел без стрелок');
+  if (new Set(nodes.map((n) => `${n.col},${n.row}`)).size !== nodes.length || new Set(wires.map((w) => [w.from, w.to].sort().join())).size !== wires.length) bad('два узла на одном месте или две стрелки между одной парой');
+  for (const tall of [false, true]) for (const w of wires) for (const n of nodes) if (n.id !== w.from && n.id !== w.to && crosses(span(box(by.get(w.from), tall), box(by.get(w.to), tall)), box(n, tall))) bad(`стрелка ${w.from}-${w.to} идёт через ${n.id}`);
+  return { kind: 'scheme', title, nodes, wires, why };
+}
+// Лента времени: у каждой дорожки отрезки подряд, без наложений.
+function parseLanes(lines, title, where) {
+  const d = { from: 0, to: 0, unit: '', keys: [], lanes: [], why: '' }, bad = (t) => { throw new Error(`${where}: лента: ${t}`); };
+  for (const line of lines) {
+    let m;
+    if ((m = line.match(/^time ([\d.]+)-([\d.]+) (.+)$/))) Object.assign(d, { from: +m[1], to: +m[2], unit: m[3] });
+    else if ((m = line.match(/^key (work|ready|wait|bad) \| (.+)$/))) d.keys.push({ kind: m[1], text: m[2] });
+    else if (line.startsWith('> ')) d.why = d.why ? `${d.why} ${line.slice(2)}` : line.slice(2);
+    else { const [name, ...parts] = line.split(' | ').map((s) => s.trim()); let at = d.from; d.lanes.push({ name, parts: parts.map((p) => { const x = p.match(/^(work|ready|wait|bad) ([\d.]+)-([\d.]+)(?: (.+))?$/); if (!x || +x[2] < at || +x[3] <= +x[2] || +x[3] > d.to || !d.keys.some((k) => k.kind === x[1])) bad(`отрезок ${p}`); at = +x[3]; return { kind: x[1], from: +x[2], to: +x[3], text: x[4] ?? '' }; }) }); }
+  }
+  if (!title || !d.why || !(d.to > d.from) || !d.keys.length || !d.lanes.length || d.lanes.some((l) => !l.name || l.name.length > 16 || !l.parts.length)) bad('нужны название, время, виды, дорожки и вывод');
+  return { kind: 'lanes', title, ...d };
 }
 
 // Перебираем все сочетания решений: на каждое испытание есть ответ, верная сборка существует, случайно её не соберёшь, мёртвых текстов нет.

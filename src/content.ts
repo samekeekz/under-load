@@ -23,6 +23,9 @@ export type Block =
   | B<'trace', { title: string; panes: string[]; code?: string[]; frames: { lines: number[]; values: string[]; say: string; q?: Question }[] }>
   | B<'sim', { name: string; params: Record<string, any>; goal: string }>
   | B<'design', { title: string; nodes: Node[]; wires: Wire[]; choices: Choice[]; cases: Case[]; why: string }>
+  | B<'scheme', { title: string; nodes: Node[]; wires: Wire[]; why: string }>
+  | B<'lanes', { title: string; from: number; to: number; unit: string; keys: { kind: string; text: string }[]; lanes: { name: string; parts: { kind: string; from: number; to: number; text: string }[] }[]; why: string }>
+  | B<'asked', { list: { q: string; a: string }[] }>
   | B<'note', { title: string; text: string }>
   | B<'sources', { list: Source[] }>;
 export interface Step { id: string; title: string; blocks: Block[] }

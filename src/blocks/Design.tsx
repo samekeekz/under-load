@@ -6,7 +6,7 @@ import { TALL, WIDE, box, judge, match, open, span, type Node, type Picks, type 
 
 type P = { block: Extract<Block, { kind: 'design' }>; done: boolean; onDone: () => void };
 
-function Scheme({ all, nodes, ghosts, wires, tall, label }: { all: Node[]; nodes: Node[]; ghosts: Node[]; wires: Wire[]; tall: boolean; label: string }) {
+export function Scheme({ all, nodes, ghosts, wires, tall, label }: { all: Node[]; nodes: Node[]; ghosts: Node[]; wires: Wire[]; tall: boolean; label: string }) {
   const g = tall ? TALL : WIDE, across = Math.max(...all.map((n) => (tall ? n.row : n.col))), down = Math.max(...all.map((n) => (tall ? n.col : n.row))), by = new Map(nodes.map((n) => [n.id, n]));
   const w = across * g.dx + g.w + 8, h = down * g.dy + g.h + 12;
   return (
