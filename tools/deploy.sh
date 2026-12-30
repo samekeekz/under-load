@@ -4,7 +4,13 @@
 set -e
 cd "$(dirname "$0")/.."
 [ -z "$(git status --porcelain)" ] || { echo "Есть незакоммиченные правки, сначала закоммить их"; exit 1; }
-npm test && npm run build && npm run check:lessons && npm run check:ui
+# Каждая проверка отдельной строкой: в цепочке через && упавшая проверка не останавливает скрипт.
+npm run build
+npm test & tests=$!
+npm run check:ui
+wait $tests
+npm run check:breaks
+npm run check:lessons
 touch dist/.nojekyll
 index="$PWD/.build/pages-index"
 mkdir -p .build && rm -f "$index"

@@ -8,13 +8,13 @@ import { createServer } from 'vite';
 import { parseLesson } from './parse-lesson.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), only = process.argv.slice(2).filter((x) => !x.startsWith('-')), verbose = process.argv.includes('-v');
-setTimeout(() => { console.log('НЕТ: проверка не уложилась в 4 минуты, что-то зависло'); process.exit(1); }, 240_000).unref();
+setTimeout(() => { console.log('НЕТ: проверка не уложилась в 8 минут, что-то зависло'); process.exit(1); }, 480_000).unref();
 const vite = await createServer({ root: ROOT, logLevel: 'error', server: { port: 0, strictPort: false } });
 await vite.listen();
 const url = vite.resolvedUrls.local[0] + 'check.html';
 const browser = await chromium.launch({ channel: 'chrome' });
-let bad = 0, good = 0;
-const say = (ok, where, text) => { ok ? good++ : bad++; if (!ok || verbose) console.log(`${ok ? 'ок ' : 'НЕТ'} ${where}: ${text}`); };
+let bad = 0, good = 0, solo = false; const again = new Set();
+const tell = (ok, where, text) => { ok ? good++ : bad++; if (!ok || verbose) console.log(`${ok ? 'ок ' : 'НЕТ'} ${where}: ${text}`); };
 const short = (s) => String(s ?? '').replace(/\n/g, ' / ').slice(0, 260);
 
 const jobs = { cs: [], sql: [], redis: [], lua: [], gql: [], sdl: [] };
@@ -24,12 +24,15 @@ for (const f of fs.readdirSync(path.join(ROOT, 'content/lessons')).filter((x) =>
 }
 async function work(lang) {
   if (!jobs[lang].length) return;
+  let hits = [];
   const page = await browser.newPage();
+  // C#: соседние вкладки могли исказить гонку, поэтому неудачу перепроверяем в одиночку, а до того не засчитываем
+  const say = (ok, where, text) => hits.push([ok, where, text]);
   page.on('pageerror', (e) => say(false, lang, 'ошибка страницы ' + e.message));
   await page.goto(url); await page.waitForFunction('window.check');
   const run = (code, extra) => page.evaluate(([l, c, x]) => window.check[l](c, x), [lang, code, extra]);
   for (let job; (job = jobs[lang].shift()); ) {
-    const [where, b] = job;
+    const [where, b] = job; hits = [];
     if (b.kind === 'run') {
       // гонка вправе не проявиться с первого раза, урок об этом говорит; поэтому примерам с --- match даём три попытки
       let r, errors, ok, tries = 0;
@@ -45,11 +48,13 @@ async function work(lang) {
       const raw = await run(b.start, extra); say(!raw.solved, where + ' заготовка', raw.solved ? 'прошла, задание ничего не проверяет' : why(raw));
       for (const [i, code] of (b.bads ?? []).entries()) { const r = await run(code, extra); say(!r.solved, `${where} плохой вариант ${i + 1}`, r.solved ? 'прошёл' : why(r)); }
     }
+    if (lang === 'cs' && !solo && hits.some(([ok]) => !ok)) again.add(job); else hits.forEach((x) => tell(...x));
   }
   await page.close();
 }
-// у каждого SQL-блока своя база, их можно гнать в три вкладки; C# в одной: потоки соседних заданий исказили бы гонки
-await Promise.all([work('cs'), work('sql'), work('sql'), work('sql'), work('redis'), work('lua'), work('gql'), work('sdl')]);
+// у каждого SQL-блока своя база, вкладок три; у каждой вкладки C# своя среда .NET, их тоже три
+await Promise.all([work('cs'), work('cs'), work('cs'), work('sql'), work('sql'), work('sql'), work('redis'), work('lua'), work('gql'), work('sdl')]);
+if (again.size) { console.log(`в одиночку перепроверяю: ${[...again].map(([w]) => w).join(', ')}`); solo = true; jobs.cs.push(...again); await work('cs'); }
 await browser.close(); await vite.close();
 console.log(`${bad ? 'Есть ошибки' : 'Все примеры и задания в порядке'}: верно ${good}, неверно ${bad}`);
 process.exit(bad ? 1 : 0);

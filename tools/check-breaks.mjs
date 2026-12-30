@@ -1,4 +1,5 @@
 // Поломки, которые уже находили: каждая здесь сценарием, чтобы не вернулась. Сайт собранный, как на GitHub Pages.
+import { serve } from './serve.mjs';
 import { browser, finish, lesson, must, open, saved, scenario, site, write } from './ui-kit.mjs';
 
 const only = process.argv[2], press = (p, name) => p.getByRole('button', { name }).click();
@@ -61,6 +62,12 @@ const list = {
       const p = await open('#/lesson/race/lost'); let asked = 0; await p.context().route('**/cs/main.js', async (r) => { asked++; const got = await r.fetch(), body = await got.text(); await r.fulfill({ response: got, body: asked > 1 ? body : body.replace("say({ cs: 'started' });", trick) }); });
       const from = Date.now(); await press(p, 'Запустить'); await p.locator('.console', { hasText: 'Продано' }).waitFor({ timeout: 30000 }); must(asked === 2, `${how}: рамок ${asked}`); must(how === 'замерла' || Date.now() - from < 11000, `упала, а ждали ${Date.now() - from} мс`); must(!(await p.getByText('Проверь интернет').count()), 'сайт винит интернет'); await p.context().close();
     }
+  },
+  'Большой файл затих на полпути: дозагрузился сам': async () => {
+    const own = await serve(); own.stall.set('System.Private.CoreLib', 1); own.stall.set('pglite', 1);
+    try { const c = await browser.newContext(), p = await c.newPage(); await p.goto(own.url + '#/lesson/race/lost'); await p.waitForFunction('crossOriginIsolated && document.querySelector("h1")'); await press(p, 'Запустить'); await p.locator('.console', { hasText: 'Продано' }).waitFor({ timeout: 40000 });
+      await p.goto(own.url + '#/lesson/indexes/create'); await p.getByRole('heading', { level: 1, name: lesson('indexes').steps.find((s) => s.id === 'create').title }).waitFor(); await write(p, 'select 6 * 7 as x;'); await press(p, 'Запустить'); await p.locator('.result td', { hasText: '42' }).waitFor({ timeout: 40000 }); must([...own.stall.values()].every((n) => !n), 'обрыва не было, сценарий ничего не проверил'); await c.close();
+    } finally { own.close(); }
   },
   'Остановить во время загрузки C#: кнопки не умирают': async () => {
     const p = await open('#/lesson/race/lost'); let n = 0; await p.context().route('**/_framework/*.wasm', async (r) => { await new Promise((f) => setTimeout(f, 150 * ++n)); await r.continue().catch(() => {}); });

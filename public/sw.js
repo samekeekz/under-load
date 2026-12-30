@@ -22,6 +22,23 @@ const isolate = (r) => {
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
 };
 
+// GitHub Pages изредка бросает большой файл на полпути, и загрузка стоит молча. Дочитываем сами: затихло на QUIET, просим файл заново.
+const QUIET = [8_000, 15_000, 30_000];
+async function whole(request) {
+  for (let i = 0; ; i++) {
+    const stop = new AbortController(); let timer;
+    const beat = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), QUIET[i]); };
+    try {
+      beat(); const r = await fetch(request.url, { signal: stop.signal, cache: i ? 'reload' : 'default' });
+      if (!r.ok || !r.body) return r;
+      const parts = [], reader = r.body.getReader();
+      for (let x; beat(), !(x = await reader.read()).done; ) parts.push(x.value);
+      const headers = new Headers(r.headers); headers.delete('content-encoding'); headers.delete('content-length'); // тело уже распаковано
+      return new Response(new Blob(parts), { status: r.status, statusText: r.statusText, headers });
+    } catch (e) { if (!stop.signal.aborted || i + 1 === QUIET.length) throw e; } finally { clearTimeout(timer); }
+  }
+}
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin || e.request.method !== 'GET') return;
@@ -29,7 +46,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), hit = await cache.match(url.pathname);
     if (hit) return isolate(hit);
-    const r = await fetch(e.request);
+    const r = await whole(e.request);
     if (r.ok) { const copy = r.clone(); e.waitUntil(cache.put(url.pathname, copy).then(() => forget(cache, url.pathname)).catch(() => {})); }
     return isolate(r);
   })());
