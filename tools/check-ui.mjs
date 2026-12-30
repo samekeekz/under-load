@@ -72,7 +72,7 @@ const all = [
     await q.locator('input[type=file]').setInputFiles({ name: 'p.json', mimeType: 'application/json', buffer: fs.readFileSync(data) }); await q.getByText('Прогресс загружен').waitFor(); must((await q.locator('.lead').innerText()).includes('Решено глав: 1'), 'прогресс не тот'); await q.reload(); await q.getByText('Решено глав: 1').waitFor();
   }),
   scenario('A12 клавиатура: поиск, стрелки, запуск, выход из редактора', async () => {
-    const p = await open('#/lesson/race/lost'); await p.keyboard.press('ArrowRight'); await p.getByRole('heading', { level: 1, name: 'Одна строка, три действия' }).waitFor(); await p.keyboard.press('ArrowLeft'); await p.getByRole('heading', { level: 1, name: 'Куда делся миллион билетов' }).waitFor();
+    const [first, second] = lesson('race').steps, p = await open(`#/lesson/race/${first.id}`); await p.keyboard.press('ArrowRight'); await p.getByRole('heading', { level: 1, name: second.title }).waitFor(); await p.keyboard.press('ArrowLeft'); await p.getByRole('heading', { level: 1, name: first.title }).waitFor();
     await p.keyboard.press('/'); await p.keyboard.type('b-дерево'); await p.keyboard.press('Enter'); await p.getByRole('heading', { level: 1, name: 'Термины' }).waitFor();
     await p.goto(site.url + '#/lesson/race/lost'); await p.locator('.cm-content').click(); await p.keyboard.press('ControlOrMeta+Enter'); await p.locator('.console', { hasText: 'Продано' }).waitFor({ timeout: 20000 });
     await p.locator('.cm-content').click(); await p.keyboard.press('Escape'); await p.keyboard.press('Tab'); must(await p.evaluate(() => document.activeElement.textContent) === 'Запустить', 'Tab не вышел из редактора: ' + await p.evaluate(() => document.activeElement.className));
