@@ -1,0 +1,1 @@
+import{l as e}from"./sql.worker-D9kGMR7_.js";e();var t={name:`btree_gist`,setup:async(e,t)=>({bundlePath:new URL(new URL(`btree_gist.tar-CsMnFvaT.gz`,import.meta.url).href,``+import.meta.url)})};export{t as btree_gist};
