@@ -22,8 +22,9 @@ const list = {
     for (let k = 0; k < 8; k++) { await write(p, `_ = Task.Run(() => { while (true) { } });\n_ = Task.Run(async () => { await Task.Delay(300); Console.WriteLine("из прошлого"); });\nConsole.WriteLine("запуск ${k}");`); await press(p, 'Запустить'); await p.locator('.console', { hasText: `запуск ${k}` }).waitFor({ timeout: 25000 }); }
     await p.getByText('её потоки ещё работали').waitFor(); await write(p, 'Thread.Sleep(900); Console.WriteLine("чисто");'); await press(p, 'Запустить'); await p.locator('.console', { hasText: 'чисто' }).waitFor({ timeout: 25000 }); must(!(await p.locator('.console').innerText()).includes('прошлого'), 'вывод прошлого запуска');
   },
+  // Сначала прогрев: девять секунд отводятся падению, а не первому запуску .NET на занятом компьютере.
   'Падение в потоке названо падением, а не зависанием': async () => {
-    const p = await open('#/lesson/race/lost');
+    const p = await open('#/lesson/race/lost'); await write(p, 'Console.WriteLine("прогрев");'); await press(p, 'Запустить'); await p.locator('.console', { hasText: 'прогрев' }).waitFor({ timeout: 60000 });
     for (const [code, text] of [['var t = new Thread(() => throw new InvalidOperationException("бум")); t.Start(); t.Join(); Thread.Sleep(3000);', 'InvalidOperationException: бум'], ['Environment.Exit(3);', 'Environment.Exit']]) { await write(p, code); await press(p, 'Запустить'); await p.locator('.output .bad-text', { hasText: text }).waitFor({ timeout: 9000 }); }
     await write(p, 'Console.WriteLine(6 * 7);'); await press(p, 'Запустить'); await p.locator('.console', { hasText: '42' }).waitFor({ timeout: 20000 });
   },
